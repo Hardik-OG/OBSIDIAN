@@ -20,4 +20,5 @@ jobs:
         with:
           node-version: 22
       - run: pnpm install --no-frozen-lockfile
+      - run: pnpm --filter @obsidian/api db:generate
       - run: pnpm typecheck
