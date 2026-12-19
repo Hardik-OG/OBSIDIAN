@@ -4,7 +4,7 @@ import { rateLimit } from "express-rate-limit";
 import { z } from "zod";
 import bcrypt from "bcryptjs";
 import { prisma } from "../lib/prisma.js";
-import { hashRefreshToken, issueTokenPair, createAccessToken, createRefreshSession } from "../lib/auth-tokens.js";
+import { hashRefreshToken, issueTokenPair, createAccessToken, rotateRefreshSession } from "../lib/auth-tokens.js";
 import { requireAuth } from "../middleware/require-auth.js";
 import { verifyAppleIdentity, verifyGoogleIdentity, type VerifiedIdentity } from "../lib/oauth.js";
 
@@ -105,11 +105,11 @@ authRouter.post("/refresh", async (req, res) => {
     return;
   }
 
-  const nextRefresh = await createRefreshSession(session.userId);
-  await prisma.authSession.update({
-    where: { id: session.id },
-    data: { revokedAt: new Date() },
-  });
+  const nextRefresh = await rotateRefreshSession(session.id, session.userId);
+  if (!nextRefresh) {
+    res.status(401).json({ error: "Refresh session has already been used" });
+    return;
+  }
 
   res.json({
     accessToken: createAccessToken(session.userId),
