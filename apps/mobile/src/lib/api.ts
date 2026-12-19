@@ -17,7 +17,12 @@ export type AuthUser = {
   createdAt: string;
   profile?: {
     displayName?: string | null;
-    goal?: string;
+    heightCm?: number | null;
+    goal?: "HYPERTROPHY" | "STRENGTH" | "FAT_LOSS" | "GENERAL_FITNESS" | string;
+    experience?: string | null;
+    trainingDays?: number;
+    equipment?: string[];
+    limitations?: string | null;
   } | null;
 };
 
