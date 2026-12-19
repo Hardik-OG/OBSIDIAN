@@ -1,0 +1,11 @@
+{
+  "name": "obsidian",
+  "private": true,
+  "version": "0.1.0",
+  "packageManager": "pnpm@10.9.0",
+  "scripts": {
+    "dev:mobile": "pnpm --filter @obsidian/mobile start",
+    "dev:api": "pnpm --filter @obsidian/api dev",
+    "typecheck": "pnpm -r typecheck"
+  }
+}
