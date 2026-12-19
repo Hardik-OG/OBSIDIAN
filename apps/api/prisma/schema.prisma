@@ -1,0 +1,164 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Goal {
+  HYPERTROPHY
+  STRENGTH
+  FAT_LOSS
+  GENERAL_FITNESS
+}
+
+enum Provider {
+  EMAIL
+  GOOGLE
+  APPLE
+}
+
+model User {
+  id             String          @id @default(cuid())
+  email          String          @unique
+  passwordHash   String?
+  createdAt      DateTime        @default(now())
+  updatedAt      DateTime        @updatedAt
+  profile        FitnessProfile?
+  identities     AuthIdentity[]
+  plans          WorkoutPlan[]
+  sessions       WorkoutSession[]
+  bodyWeights    BodyWeight[]
+  waterLogs      WaterLog[]
+}
+
+model AuthIdentity {
+  id                String   @id @default(cuid())
+  userId            String
+  provider          Provider
+  providerSubject   String
+  createdAt         DateTime @default(now())
+  user              User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  @@unique([provider, providerSubject])
+  @@index([userId])
+}
+
+model FitnessProfile {
+  id              String   @id @default(cuid())
+  userId          String   @unique
+  displayName     String?
+  birthDate       DateTime?
+  heightCm        Float?
+  goal            Goal     @default(GENERAL_FITNESS)
+  experience      String?
+  trainingDays    Int      @default(4)
+  equipment       String[] @default([])
+  limitations     String?
+  user            User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model Exercise {
+  id              String   @id @default(cuid())
+  slug            String   @unique
+  name            String
+  primaryMuscles  String[]
+  secondaryMuscles String[] @default([])
+  equipment       String?
+  instructions    String?
+  plannedIn       PlannedExercise[]
+  logs            ExerciseLog[]
+}
+
+model WorkoutPlan {
+  id          String   @id @default(cuid())
+  userId      String
+  name        String
+  isTemplate  Boolean  @default(false)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  days        WorkoutDay[]
+  sessions    WorkoutSession[]
+}
+
+model WorkoutDay {
+  id          String   @id @default(cuid())
+  planId      String
+  weekday     Int
+  title       String
+  plan        WorkoutPlan @relation(fields: [planId], references: [id], onDelete: Cascade)
+  exercises   PlannedExercise[]
+  @@unique([planId, weekday])
+}
+
+model PlannedExercise {
+  id            String   @id @default(cuid())
+  workoutDayId  String
+  exerciseId    String
+  order         Int
+  targetSets    Int      @default(3)
+  repMin        Int      @default(8)
+  repMax        Int      @default(12)
+  restSeconds   Int      @default(90)
+  supersetKey   String?
+  notes         String?
+  day           WorkoutDay @relation(fields: [workoutDayId], references: [id], onDelete: Cascade)
+  exercise      Exercise @relation(fields: [exerciseId], references: [id])
+  @@unique([workoutDayId, order])
+}
+
+model WorkoutSession {
+  id          String   @id @default(cuid())
+  userId      String
+  planId      String?
+  title       String
+  startedAt   DateTime @default(now())
+  finishedAt  DateTime?
+  notes       String?
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  plan        WorkoutPlan? @relation(fields: [planId], references: [id], onDelete: SetNull)
+  exercises   ExerciseLog[]
+}
+
+model ExerciseLog {
+  id            String   @id @default(cuid())
+  sessionId     String
+  exerciseId    String
+  order         Int
+  session       WorkoutSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  exercise      Exercise @relation(fields: [exerciseId], references: [id])
+  sets          SetLog[]
+}
+
+model SetLog {
+  id              String   @id @default(cuid())
+  exerciseLogId   String
+  setNumber       Int
+  reps            Int?
+  weightKg        Float?
+  rpe             Float?
+  completed       Boolean  @default(false)
+  createdAt       DateTime @default(now())
+  exerciseLog     ExerciseLog @relation(fields: [exerciseLogId], references: [id], onDelete: Cascade)
+  @@unique([exerciseLogId, setNumber])
+}
+
+model BodyWeight {
+  id          String   @id @default(cuid())
+  userId      String
+  weightKg    Float
+  measuredAt  DateTime @default(now())
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  @@index([userId, measuredAt])
+}
+
+model WaterLog {
+  id          String   @id @default(cuid())
+  userId      String
+  amountMl    Int
+  loggedAt    DateTime @default(now())
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  @@index([userId, loggedAt])
+}
