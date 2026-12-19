@@ -9,6 +9,12 @@ import {
 
 type Tab = "Today" | "Plan" | "Progress" | "Profile";
 type Exercise = { id: string; name: string; focus: string; sets: number; reps: string; rest: number; };
+type SavedPlan = {
+  id: string;
+  name: string;
+  days: Array<{ id: string; weekday: number; title: string; exercises: Array<{ id: string; exercise: { name: string; slug: string } }> }>;
+};
+const weekdays = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 const palette = {
   bg: "#090A0B", panel: "#17191C", panel2: "#202328", line: "#30343A",
   gold: "#BFA477", ivory: "#F2F0EA", muted: "#96999F", green: "#9EB49A",
@@ -56,6 +62,8 @@ export default function App() {
   const [workoutSaveError, setWorkoutSaveError] = useState("");
   const [planBuilderOpen, setPlanBuilderOpen] = useState(false);
   const [planStatus, setPlanStatus] = useState("");
+  const [savedPlans, setSavedPlans] = useState<SavedPlan[]>([]);
+  const [plansLoading, setPlansLoading] = useState(false);
   const [restRemaining, setRestRemaining] = useState(0);
   const [waterError, setWaterError] = useState("");
   const [weeklySessions, setWeeklySessions] = useState(0);
@@ -74,6 +82,11 @@ export default function App() {
 
   useEffect(() => {
     if (!user) return;
+    setPlansLoading(true);
+    apiRequest<{ data: SavedPlan[] }>("/api/v1/plans")
+      .then((result) => setSavedPlans(result.data))
+      .catch(() => setSavedPlans([]))
+      .finally(() => setPlansLoading(false));
     apiRequest<{ totalMl: number }>("/api/v1/metrics/hydration/today")
       .then((result) => setWater(result.totalMl))
       .catch(() => undefined);
@@ -142,10 +155,16 @@ export default function App() {
     setWorkoutOpen(false);
   };
 
+  const refreshPlans = async () => {
+    const result = await apiRequest<{ data: SavedPlan[] }>("/api/v1/plans");
+    setSavedPlans(result.data);
+  };
+
   const installPplTemplate = async () => {
     setPlanStatus("Adding the PPL + Sunday run template…");
     try {
       await apiRequest("/api/v1/plans/templates/ppl-6", { method: "POST", body: JSON.stringify({}) });
+      await refreshPlans();
       setPlanStatus("Your PPL 6-day + Sunday run template has been saved to your account.");
     } catch (error) {
       setPlanStatus(error instanceof ApiError ? error.message : "Could not add the template. Check the API connection.");
@@ -223,6 +242,15 @@ export default function App() {
       <View style={styles.dayInfo}><Text style={styles.dayTitle}>{item.title}</Text><Text style={styles.dayDetail}>{item.detail}</Text></View>
       <Text style={styles.planArrow}>{index === 6 ? "↗" : "›"}</Text>
     </View>)}</View>
+    <SectionTitle right={plansLoading ? "SYNCING" : savedPlans.length + " SAVED"}>YOUR PLANS</SectionTitle>
+    {savedPlans.length ? savedPlans.map((plan) => <View style={styles.savedPlanCard} key={plan.id}>
+      <Text style={styles.savedPlanName}>{plan.name}</Text>
+      <Text style={styles.dayDetail}>{plan.days.length} scheduled days · {plan.days.reduce((sum, day) => sum + day.exercises.length, 0)} planned exercises</Text>
+      {plan.days.map((day) => <View key={day.id} style={styles.savedPlanDay}>
+        <Text style={styles.savedPlanDayTitle}>{weekdays[day.weekday]} · {day.title}</Text>
+        <Text style={styles.dayDetail}>{day.exercises.map((item) => item.exercise.name).join(" · ") || "Recovery / running day"}</Text>
+      </View>)}
+    </View>) : <View style={styles.card}><Text style={styles.muted}>{plansLoading ? "Loading your saved plans…" : "No saved workout plans yet. Add a template or create your own."}</Text></View>}
     <Action label="ADD READY-MADE PPL TEMPLATE" onPress={() => { void installPplTemplate(); }} secondary />
     <Action label="+  CREATE CUSTOM PLAN" onPress={() => setPlanBuilderOpen(true)} secondary />
     {planStatus ? <Text style={styles.smallNote}>{planStatus}</Text> : null}
@@ -291,7 +319,7 @@ export default function App() {
   if (planBuilderOpen) {
     return <PlanBuilderScreen
       onCancel={() => setPlanBuilderOpen(false)}
-      onSaved={() => { setPlanBuilderOpen(false); setPlanStatus("Your custom workout plan has been saved."); setTab("Plan"); }}
+      onSaved={() => { setPlanBuilderOpen(false); void refreshPlans(); setPlanStatus("Your custom workout plan has been saved."); setTab("Plan"); }}
     />;
   }
 
@@ -348,6 +376,10 @@ const styles = StyleSheet.create({
   dayState: { color: palette.muted, fontSize: 9 },
   goldText: { color: palette.gold },
   waterCard: { backgroundColor: palette.panel, padding: 15, borderRadius: 14, borderWidth: 1, borderColor: palette.line, flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
+  savedPlanCard: { backgroundColor: palette.panel, borderWidth: 1, borderColor: palette.line, borderRadius: 14, padding: 15, gap: 9 },
+  savedPlanName: { color: palette.ivory, fontSize: 15, fontWeight: "700" },
+  savedPlanDay: { borderTopWidth: 1, borderTopColor: palette.line, paddingTop: 9, gap: 4 },
+  savedPlanDayTitle: { color: palette.gold, fontSize: 10, fontWeight: "700", letterSpacing: 0.6 },
   waterTitle: { color: palette.ivory, fontSize: 19, fontWeight: "700", marginTop: 7 },
   footerNote: { color: "#62666C", fontSize: 8, letterSpacing: 1.5, textAlign: "center", marginVertical: 7 },
   nav: { height: 68, paddingBottom: 5, paddingHorizontal: 7, backgroundColor: "#101113", borderTopColor: palette.line, borderTopWidth: 1, flexDirection: "row", justifyContent: "space-around", alignItems: "center" },
