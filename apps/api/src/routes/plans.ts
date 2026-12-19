@@ -92,6 +92,65 @@ plansRouter.post("/", requireAuth, async (req, res) => {
   res.status(201).json({ plan });
 });
 
+plansRouter.post("/templates/ppl-6", requireAuth, async (req, res) => {
+  const template = [
+    { weekday: 1, title: "Push A", exercises: [
+      ["bench-press", 3, 6, 10, 120], ["incline-db-press", 3, 8, 12, 90], ["overhead-press", 3, 8, 10, 120],
+    ] },
+    { weekday: 2, title: "Pull A", exercises: [
+      ["lat-pulldown", 3, 8, 12, 90], ["seated-row", 3, 10, 12, 90], ["face-pull", 3, 12, 15, 60], ["db-curl", 3, 10, 12, 60],
+    ] },
+    { weekday: 3, title: "Legs A", exercises: [
+      ["squat", 3, 6, 10, 150], ["rdl", 3, 8, 12, 120], ["leg-press", 3, 10, 15, 90], ["calf-raise", 3, 12, 15, 60],
+    ] },
+    { weekday: 4, title: "Push B", exercises: [
+      ["incline-db-press", 3, 8, 12, 90], ["bench-press", 3, 8, 12, 120], ["overhead-press", 3, 10, 12, 90],
+    ] },
+    { weekday: 5, title: "Pull B", exercises: [
+      ["seated-row", 3, 8, 12, 90], ["lat-pulldown", 3, 10, 12, 90], ["face-pull", 3, 12, 15, 60], ["db-curl", 3, 10, 12, 60],
+    ] },
+    { weekday: 6, title: "Legs B + Core", exercises: [
+      ["squat", 3, 8, 12, 120], ["rdl", 3, 10, 12, 120], ["leg-press", 3, 12, 15, 90], ["calf-raise", 3, 12, 15, 60], ["plank", 3, 30, 60, 45],
+    ] },
+    { weekday: 0, title: "Run / Recovery", exercises: [] },
+  ] as const;
+
+  const slugs = [...new Set(template.flatMap((day) => day.exercises.map((exercise) => exercise[0])))];
+  const catalogue = await prisma.exercise.findMany({ where: { slug: { in: slugs } }, select: { id: true, slug: true } });
+  const bySlug = new Map(catalogue.map((exercise) => [exercise.slug, exercise.id]));
+  const missing = slugs.filter((slug) => !bySlug.has(slug));
+  if (missing.length) {
+    res.status(503).json({ error: "Exercise library is not seeded yet", missingSlugs: missing });
+    return;
+  }
+
+  const plan = await prisma.workoutPlan.create({
+    data: {
+      userId: req.userId!,
+      name: "OBSIDIAN PPL 6-Day + Run",
+      isTemplate: true,
+      days: {
+        create: template.map((day) => ({
+          weekday: day.weekday,
+          title: day.title,
+          exercises: {
+            create: day.exercises.map((exercise, order) => ({
+              exerciseId: bySlug.get(exercise[0])!,
+              order,
+              targetSets: exercise[1],
+              repMin: exercise[2],
+              repMax: exercise[3],
+              restSeconds: exercise[4],
+            })),
+          },
+        })),
+      },
+    },
+    include: { days: { orderBy: { weekday: "asc" }, include: { exercises: { orderBy: { order: "asc" }, include: { exercise: true } } } } },
+  });
+  res.status(201).json({ plan });
+});
+
 plansRouter.get("/:id", requireAuth, async (req, res) => {
   const planId = Array.isArray(req.params.id) ? req.params.id.join("") : req.params.id;
   const plan = await prisma.workoutPlan.findFirst({
