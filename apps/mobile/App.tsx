@@ -1,8 +1,8 @@
 import React, { useEffect, useMemo, useState } from "react";
 import AuthScreen from "./src/screens/AuthScreen";
-import { type AuthUser, restoreSession, signOut } from "./src/lib/api";
+import { ApiError, type AuthUser, apiRequest, restoreSession, signOut } from "./src/lib/api";
 import {
-  SafeAreaView, ScrollView, StatusBar, StyleSheet, Text, TouchableOpacity,
+  SafeAreaView, ScrollView, StatusBar, StyleSheet, Text, TextInput, TouchableOpacity,
   View,
 } from "react-native";
 
@@ -49,6 +49,10 @@ export default function App() {
   const [finished, setFinished] = useState(false);
   const [user, setUser] = useState<AuthUser | null>(null);
   const [bootstrapping, setBootstrapping] = useState(true);
+  const [setValues, setSetValues] = useState<Record<string, { reps: string; weightKg: string }>>({});
+  const [workoutStartedAt, setWorkoutStartedAt] = useState(new Date().toISOString());
+  const [workoutBusy, setWorkoutBusy] = useState(false);
+  const [workoutSaveError, setWorkoutSaveError] = useState("");
 
   useEffect(() => {
     let active = true;
@@ -76,13 +80,60 @@ export default function App() {
     setWorkoutOpen(false);
   };
 
+  const updateSetValue = (key: string, field: "reps" | "weightKg", value: string) => {
+    setSetValues((current) => ({
+      ...current,
+      [key]: { reps: current[key]?.reps ?? "", weightKg: current[key]?.weightKg ?? "", [field]: value },
+    }));
+  };
+
+  const finishWorkout = async () => {
+    if (workoutBusy) return;
+    setWorkoutBusy(true);
+    setWorkoutSaveError("");
+    const logs = exercises.map((exercise, order) => ({
+      exerciseSlug: exercise.id,
+      order,
+      sets: Array.from({ length: exercise.sets }, (_, index) => {
+        const key = exercise.id + "-" + index;
+        const values = setValues[key];
+        const defaultReps = Number.parseInt(exercise.reps.split("–")[0] ?? "8", 10);
+        const reps = values?.reps.trim() ? Number.parseInt(values.reps, 10) : defaultReps;
+        const weightKg = values?.weightKg.trim() ? Number.parseFloat(values.weightKg) : null;
+        return {
+          setNumber: index + 1,
+          reps: Number.isFinite(reps) ? reps : defaultReps,
+          weightKg: weightKg !== null && Number.isFinite(weightKg) ? weightKg : null,
+          completed: Boolean(completed[key]),
+        };
+      }),
+    }));
+    try {
+      await apiRequest("/api/v1/workout-sessions", {
+        method: "POST",
+        body: JSON.stringify({
+          title: "Back & biceps",
+          startedAt: workoutStartedAt,
+          finishedAt: new Date().toISOString(),
+          exercises: logs,
+        }),
+      });
+      setFinished(true);
+      setWorkoutOpen(false);
+    } catch (error) {
+      setWorkoutSaveError(error instanceof ApiError ? error.message : "Could not save workout. Check your connection and try again.");
+    } finally {
+      setWorkoutBusy(false);
+    }
+  };
+
   const renderToday = () => <ScrollView contentContainerStyle={styles.content}>
     <View style={styles.greeting}><Text style={styles.eyebrow}>TUESDAY · TRAINING DAY</Text><Text style={styles.h1}>Show up.{"\n"}Put in the work.</Text><Text style={styles.muted}>Small progress, repeated consistently.</Text></View>
     <View style={styles.heroCard}>
       <View style={styles.heroTop}><Text style={styles.cardEyebrow}>TODAY'S SESSION</Text><Text style={styles.pill}>PULL A</Text></View>
       <Text style={styles.heroTitle}>Back & biceps</Text><Text style={styles.heroDetail}>4 exercises · 12 working sets · 45–60 min</Text>
       <View style={styles.muscleRow}><Text style={styles.muscleChip}>LATS</Text><Text style={styles.muscleChip}>UPPER BACK</Text><Text style={styles.muscleChip}>BICEPS</Text></View>
-      <Action label="START WORKOUT  →" onPress={() => { setWorkoutOpen(true); setFinished(false); setTab("Today"); }} />
+      <Action label="START WORKOUT  →" onPress={() => { setWorkoutStartedAt(new Date().toISOString()); setSeconds(0); setCompleted({}); setSetValues({}); setWorkoutSaveError(""); setWorkoutOpen(true); setFinished(false); setTab("Today"); }} />
     </View>
     <SectionTitle right="VIEW WEEK">THIS WEEK</SectionTitle>
     <View style={styles.card}>{week.slice(0, 4).map((item) => <View style={styles.dayRow} key={item.day}>
@@ -124,17 +175,36 @@ export default function App() {
     <View style={styles.timerCard}><View><Text style={styles.cardEyebrow}>SESSION TIME</Text><Text style={styles.timer}>{time}</Text></View><View><Text style={styles.cardEyebrow}>SETS COMPLETED</Text><Text style={styles.timer}>{doneSets}/{totalSets}</Text></View></View>
     {exercises.map((exercise) => <View style={styles.exerciseCard} key={exercise.id}>
       <Text style={styles.exerciseName}>{exercise.name}</Text><Text style={styles.dayDetail}>{exercise.focus} · Rest {exercise.rest}s · Target {exercise.reps} reps</Text>
-      <View style={styles.setHeader}><Text style={styles.setHead}>SET</Text><Text style={styles.setHead}>TARGET REPS</Text><Text style={styles.setHead}>DONE</Text></View>
+      <View style={styles.setHeader}><Text style={styles.setHead}>SET</Text><Text style={styles.setHead}>REPS</Text><Text style={styles.setHead}>KG</Text><Text style={styles.setHead}>DONE</Text></View>
       {Array.from({ length: exercise.sets }, (_, index) => {
-        const key = `${exercise.id}-${index}`;
-        return <TouchableOpacity key={key} onPress={() => toggleSet(key)} style={styles.setRow}>
-          <Text style={styles.setCell}>{index + 1}</Text><Text style={styles.setCell}>{exercise.reps}</Text>
-          <View style={[styles.check, completed[key] && styles.checkDone]}><Text style={styles.checkText}>{completed[key] ? "✓" : ""}</Text></View>
-        </TouchableOpacity>;
+        const key = exercise.id + "-" + index;
+        return <View key={key} style={styles.setRow}>
+          <Text style={styles.setCell}>{index + 1}</Text>
+          <TextInput
+            value={setValues[key]?.reps ?? exercise.reps.split("–")[0]}
+            onChangeText={(value) => updateSetValue(key, "reps", value)}
+            keyboardType="number-pad"
+            style={styles.setInput}
+            placeholder="Reps"
+            placeholderTextColor={palette.muted}
+          />
+          <TextInput
+            value={setValues[key]?.weightKg ?? ""}
+            onChangeText={(value) => updateSetValue(key, "weightKg", value)}
+            keyboardType="decimal-pad"
+            style={styles.setInput}
+            placeholder="—"
+            placeholderTextColor={palette.muted}
+          />
+          <TouchableOpacity onPress={() => toggleSet(key)} style={[styles.check, completed[key] && styles.checkDone]}>
+            <Text style={styles.checkText}>{completed[key] ? "✓" : ""}</Text>
+          </TouchableOpacity>
+        </View>;
       })}
     </View>)}
-    <Action label={finished ? "WORKOUT SAVED LOCALLY" : "FINISH WORKOUT"} onPress={() => { setFinished(true); setWorkoutOpen(false); }} />
-    <Text style={styles.smallNote}>This first workout slice uses local demo state. Persistent offline storage and account sync are part of the next integration stage.</Text>
+    {workoutSaveError ? <Text style={styles.errorText}>{workoutSaveError}</Text> : null}
+    <Action label={workoutBusy ? "SAVING…" : finished ? "WORKOUT SAVED" : "FINISH & SAVE WORKOUT"} onPress={() => { void finishWorkout(); }} />
+    <Text style={styles.smallNote}>Workout sessions are saved to your account when the API is configured and reachable.</Text>
   </ScrollView>;
 
   if (bootstrapping) {
@@ -220,7 +290,9 @@ const styles = StyleSheet.create({
   setHeader: { flexDirection: "row", paddingTop: 17, paddingBottom: 8, borderBottomWidth: 1, borderBottomColor: palette.line },
   setHead: { flex: 1, color: palette.muted, fontSize: 8, letterSpacing: 1 },
   setRow: { flexDirection: "row", alignItems: "center", paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: "#292C30" },
-  setCell: { flex: 1, color: palette.ivory, fontSize: 12 },
+  setCell: { flex: 0.55, color: palette.ivory, fontSize: 12 },
+  setInput: { flex: 1, color: palette.ivory, fontSize: 12, borderBottomWidth: 1, borderBottomColor: palette.line, paddingVertical: 5, paddingHorizontal: 4, textAlign: "center" },
+  errorText: { color: "#E39B91", fontSize: 12, lineHeight: 17 },
   check: { width: 22, height: 22, borderRadius: 6, borderWidth: 1, borderColor: palette.gold, alignItems: "center", justifyContent: "center" },
   checkDone: { backgroundColor: palette.gold },
   checkText: { color: palette.bg, fontSize: 14, fontWeight: "800" },
