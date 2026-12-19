@@ -1,6 +1,13 @@
 import * as SecureStore from "expo-secure-store";
 
-const API_BASE_URL = (process.env.EXPO_PUBLIC_API_URL ?? "http://localhost:4000").replace(/\/$/, "");
+const API_BASE_URL = (process.env.EXPO_PUBLIC_API_URL ?? "").replace(/\/$/, "");
+
+function apiUrl(path: string): string {
+  if (!API_BASE_URL) {
+    throw new ApiError("OBSIDIAN API is not configured. Set EXPO_PUBLIC_API_URL and rebuild the app.", 503);
+  }
+  return `${API_BASE_URL}${path}`;
+}
 const ACCESS_KEY = "obsidian.accessToken";
 const REFRESH_KEY = "obsidian.refreshToken";
 
@@ -61,7 +68,7 @@ async function refreshAccessToken(): Promise<string | null> {
 
     let response: Response;
     try {
-      response = await fetch(`${API_BASE_URL}/api/v1/auth/refresh`, {
+      response = await fetch(apiUrl("/api/v1/auth/refresh"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ refreshToken }),
@@ -94,13 +101,13 @@ export async function restoreSession(): Promise<AuthUser | null> {
   if (!accessToken) return null;
 
   try {
-    const response = await fetch(`${API_BASE_URL}/api/v1/auth/me`, {
+    const response = await fetch(apiUrl("/api/v1/auth/me"), {
       headers: { Authorization: `Bearer ${accessToken}` },
     });
     if (response.status === 401) {
       accessToken = await refreshAccessToken();
       if (!accessToken) return null;
-      const retry = await fetch(`${API_BASE_URL}/api/v1/auth/me`, {
+      const retry = await fetch(apiUrl("/api/v1/auth/me"), {
         headers: { Authorization: `Bearer ${accessToken}` },
       });
       const result = await parseResponse<{ user: AuthUser }>(retry);
@@ -114,7 +121,7 @@ export async function restoreSession(): Promise<AuthUser | null> {
 }
 
 export async function signIn(email: string, password: string): Promise<AuthUser> {
-  const response = await fetch(`${API_BASE_URL}/api/v1/auth/login`, {
+  const response = await fetch(apiUrl("/api/v1/auth/login"), {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ email, password }),
@@ -130,7 +137,7 @@ export async function registerAccount(
   displayName: string,
   goal: string,
 ): Promise<AuthUser> {
-  const response = await fetch(`${API_BASE_URL}/api/v1/auth/register`, {
+  const response = await fetch(apiUrl("/api/v1/auth/register"), {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
@@ -148,11 +155,15 @@ export async function registerAccount(
 export async function signOut(): Promise<void> {
   const refreshToken = await SecureStore.getItemAsync(REFRESH_KEY);
   if (refreshToken) {
-    await fetch(`${API_BASE_URL}/api/v1/auth/logout`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ refreshToken }),
-    }).catch(() => undefined);
+    try {
+      await fetch(apiUrl("/api/v1/auth/logout"), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ refreshToken }),
+      });
+    } catch {
+      // Always clear local credentials, even when the API is offline.
+    }
   }
   await clearTokens();
 }
@@ -163,12 +174,12 @@ export async function apiRequest<T>(path: string, init: RequestInit = {}): Promi
   let accessToken = await SecureStore.getItemAsync(ACCESS_KEY);
   if (accessToken) headers.set("Authorization", `Bearer ${accessToken}`);
 
-  let response = await fetch(`${API_BASE_URL}${path}`, { ...init, headers });
+  let response = await fetch(apiUrl(path), { ...init, headers });
   if (response.status === 401) {
     accessToken = await refreshAccessToken();
     if (accessToken) {
       headers.set("Authorization", `Bearer ${accessToken}`);
-      response = await fetch(`${API_BASE_URL}${path}`, { ...init, headers });
+      response = await fetch(apiUrl(path), { ...init, headers });
     }
   }
   return parseResponse<T>(response);
