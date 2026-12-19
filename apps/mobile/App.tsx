@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from "react";
 import AuthScreen from "./src/screens/AuthScreen";
 import PlanBuilderScreen from "./src/screens/PlanBuilderScreen";
+import ProfileOnboardingScreen from "./src/screens/ProfileOnboardingScreen";
 import { ApiError, type AuthUser, apiRequest, restoreSession, signOut } from "./src/lib/api";
 import {
   SafeAreaView, ScrollView, StatusBar, StyleSheet, Text, TextInput, TouchableOpacity,
@@ -315,6 +316,9 @@ export default function App() {
   }
   if (!user) {
     return <AuthScreen onAuthenticated={setUser} />;
+  }
+  if (user.profile?.heightCm == null) {
+    return <ProfileOnboardingScreen user={user} onComplete={setUser} />;
   }
   if (planBuilderOpen) {
     return <PlanBuilderScreen
