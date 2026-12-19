@@ -93,8 +93,9 @@ plansRouter.post("/", requireAuth, async (req, res) => {
 });
 
 plansRouter.get("/:id", requireAuth, async (req, res) => {
+  const planId = Array.isArray(req.params.id) ? req.params.id.join("") : req.params.id;
   const plan = await prisma.workoutPlan.findFirst({
-    where: { id: req.params.id, userId: req.userId! },
+    where: { id: planId, userId: req.userId! },
     include: {
       days: {
         orderBy: { weekday: "asc" },
@@ -110,7 +111,8 @@ plansRouter.get("/:id", requireAuth, async (req, res) => {
 });
 
 plansRouter.delete("/:id", requireAuth, async (req, res) => {
-  const result = await prisma.workoutPlan.deleteMany({ where: { id: req.params.id, userId: req.userId! } });
+  const planId = Array.isArray(req.params.id) ? req.params.id.join("") : req.params.id;
+  const result = await prisma.workoutPlan.deleteMany({ where: { id: planId, userId: req.userId! } });
   if (result.count === 0) {
     res.status(404).json({ error: "Workout plan not found" });
     return;
