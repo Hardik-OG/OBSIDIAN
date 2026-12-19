@@ -51,23 +51,41 @@ export async function clearTokens(): Promise<void> {
   ]);
 }
 
-async function refreshAccessToken(): Promise<string | null> {
-  const refreshToken = await SecureStore.getItemAsync(REFRESH_KEY);
-  if (!refreshToken) return null;
+let refreshInFlight: Promise<string | null> | null = null;
 
-  try {
-    const response = await fetch(`${API_BASE_URL}/api/v1/auth/refresh`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ refreshToken }),
-    });
-    const result = await parseResponse<TokenPair & { refreshExpiresAt: string }>(response);
-    await saveTokenPair(result);
-    return result.accessToken;
-  } catch {
-    await clearTokens();
-    return null;
-  }
+async function refreshAccessToken(): Promise<string | null> {
+  if (refreshInFlight) return refreshInFlight;
+  refreshInFlight = (async () => {
+    const refreshToken = await SecureStore.getItemAsync(REFRESH_KEY);
+    if (!refreshToken) return null;
+
+    let response: Response;
+    try {
+      response = await fetch(`${API_BASE_URL}/api/v1/auth/refresh`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ refreshToken }),
+      });
+    } catch {
+      // A temporary network failure must not destroy a valid stored session.
+      return null;
+    }
+
+    if (response.status === 401 || response.status === 403) {
+      await clearTokens();
+      return null;
+    }
+    if (!response.ok) return null;
+
+    try {
+      const result = await parseResponse<TokenPair & { refreshExpiresAt: string }>(response);
+      await saveTokenPair(result);
+      return result.accessToken;
+    } catch {
+      return null;
+    }
+  })().finally(() => { refreshInFlight = null; });
+  return refreshInFlight;
 }
 
 export async function restoreSession(): Promise<AuthUser | null> {
@@ -115,7 +133,12 @@ export async function registerAccount(
   const response = await fetch(`${API_BASE_URL}/api/v1/auth/register`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ email, password, displayName, goal }),
+    body: JSON.stringify({
+      email,
+      password,
+      ...(displayName.trim() ? { displayName: displayName.trim() } : {}),
+      goal,
+    }),
   });
   const result = await parseResponse<{ user: AuthUser } & TokenPair>(response);
   await saveTokenPair(result);
