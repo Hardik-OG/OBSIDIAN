@@ -53,6 +53,8 @@ export default function App() {
   const [workoutStartedAt, setWorkoutStartedAt] = useState(new Date().toISOString());
   const [workoutBusy, setWorkoutBusy] = useState(false);
   const [workoutSaveError, setWorkoutSaveError] = useState("");
+  const [planBuilderOpen, setPlanBuilderOpen] = useState(false);
+  const [planStatus, setPlanStatus] = useState("");
 
   useEffect(() => {
     let active = true;
@@ -78,6 +80,16 @@ export default function App() {
     setUser(null);
     setTab("Today");
     setWorkoutOpen(false);
+  };
+
+  const installPplTemplate = async () => {
+    setPlanStatus("Adding the PPL + Sunday run template…");
+    try {
+      await apiRequest("/api/v1/plans/templates/ppl-6", { method: "POST", body: JSON.stringify({}) });
+      setPlanStatus("Your PPL 6-day + Sunday run template has been saved to your account.");
+    } catch (error) {
+      setPlanStatus(error instanceof ApiError ? error.message : "Could not add the template. Check the API connection.");
+    }
   };
 
   const updateSetValue = (key: string, field: "reps" | "weightKg", value: string) => {
@@ -151,8 +163,9 @@ export default function App() {
       <View style={styles.dayInfo}><Text style={styles.dayTitle}>{item.title}</Text><Text style={styles.dayDetail}>{item.detail}</Text></View>
       <Text style={styles.planArrow}>{index === 6 ? "↗" : "›"}</Text>
     </View>)}</View>
-    <Action label="+  CREATE CUSTOM PLAN" onPress={() => setTab("Profile")} secondary />
-    <Text style={styles.smallNote}>Template and custom-plan editing will expand in the next development milestone.</Text>
+    <Action label="ADD READY-MADE PPL TEMPLATE" onPress={() => { void installPplTemplate(); }} secondary />
+    <Action label="+  CREATE CUSTOM PLAN" onPress={() => setPlanBuilderOpen(true)} secondary />
+    {planStatus ? <Text style={styles.smallNote}>{planStatus}</Text> : null}
   </ScrollView>;
 
   const renderProgress = () => <ScrollView contentContainerStyle={styles.content}>
@@ -212,6 +225,12 @@ export default function App() {
   }
   if (!user) {
     return <AuthScreen onAuthenticated={setUser} />;
+  }
+  if (planBuilderOpen) {
+    return <PlanBuilderScreen
+      onCancel={() => setPlanBuilderOpen(false)}
+      onSaved={() => { setPlanBuilderOpen(false); setPlanStatus("Your custom workout plan has been saved."); setTab("Plan"); }}
+    />;
   }
 
   return <SafeAreaView style={styles.safe}>
