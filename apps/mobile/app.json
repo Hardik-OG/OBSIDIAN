@@ -7,7 +7,8 @@
     "userInterfaceStyle": "dark",
     "ios": {
       "supportsTablet": true,
-      "bundleIdentifier": "com.hardikog.obsidian"
+      "bundleIdentifier": "com.hardikog.obsidian",
+      "usesAppleSignIn": true
     },
     "android": {
       "package": "com.hardikog.obsidian",
@@ -17,6 +18,7 @@
     },
     "plugins": [
       "expo-secure-store"
-    ]
+    ],
+    "scheme": "obsidian"
   }
 }
