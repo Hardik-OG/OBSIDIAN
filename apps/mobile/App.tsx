@@ -55,6 +55,12 @@ export default function App() {
   const [workoutSaveError, setWorkoutSaveError] = useState("");
   const [planBuilderOpen, setPlanBuilderOpen] = useState(false);
   const [planStatus, setPlanStatus] = useState("");
+  const [restRemaining, setRestRemaining] = useState(0);
+  const [waterError, setWaterError] = useState("");
+  const [weeklySessions, setWeeklySessions] = useState(0);
+  const [latestWeight, setLatestWeight] = useState<number | null>(null);
+  const [weightInput, setWeightInput] = useState("");
+  const [weightStatus, setWeightStatus] = useState("");
 
   useEffect(() => {
     let active = true;
@@ -66,6 +72,25 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    if (!user) return;
+    apiRequest<{ totalMl: number }>("/api/v1/metrics/hydration/today")
+      .then((result) => setWater(result.totalMl))
+      .catch(() => undefined);
+    apiRequest<{ sessionsLast7Days: number; latestWeightKg: number | null }>("/api/v1/metrics/summary")
+      .then((result) => {
+        setWeeklySessions(result.sessionsLast7Days);
+        setLatestWeight(result.latestWeightKg);
+      })
+      .catch(() => undefined);
+  }, [user?.id]);
+
+  useEffect(() => {
+    if (restRemaining <= 0) return;
+    const timer = setTimeout(() => setRestRemaining((remaining) => Math.max(0, remaining - 1)), 1000);
+    return () => clearTimeout(timer);
+  }, [restRemaining]);
+
+  useEffect(() => {
     if (!workoutOpen || finished) return;
     const timer = setInterval(() => setSeconds((s) => s + 1), 1000);
     return () => clearInterval(timer);
@@ -74,7 +99,41 @@ export default function App() {
   const totalSets = useMemo(() => exercises.reduce((sum, e) => sum + e.sets, 0), []);
   const doneSets = Object.values(completed).filter(Boolean).length;
   const time = `${String(Math.floor(seconds / 60)).padStart(2, "0")}:${String(seconds % 60).padStart(2, "0")}`;
-  const toggleSet = (key: string) => setCompleted((current) => ({ ...current, [key]: !current[key] }));
+  const toggleSet = (key: string, restSeconds = 60) => {
+    const wasCompleted = Boolean(completed[key]);
+    setCompleted((current) => ({ ...current, [key]: !current[key] }));
+    setRestRemaining(wasCompleted ? 0 : restSeconds);
+  };
+  const addWater = async (amountMl: number) => {
+    setWaterError("");
+    try {
+      const result = await apiRequest<{ entry: { amountMl: number } }>("/api/v1/metrics/hydration", {
+        method: "POST",
+        body: JSON.stringify({ amountMl }),
+      });
+      setWater((current) => current + result.entry.amountMl);
+    } catch {
+      setWaterError("Hydration could not be saved. Check the API connection.");
+    }
+  };
+  const saveBodyWeight = async () => {
+    const parsed = Number.parseFloat(weightInput);
+    if (!Number.isFinite(parsed) || parsed < 20 || parsed > 400) {
+      setWeightStatus("Enter a valid weight in kilograms.");
+      return;
+    }
+    try {
+      await apiRequest("/api/v1/metrics/body-weight", {
+        method: "POST",
+        body: JSON.stringify({ weightKg: parsed }),
+      });
+      setLatestWeight(parsed);
+      setWeightInput("");
+      setWeightStatus("Weight entry saved.");
+    } catch {
+      setWeightStatus("Could not save weight. Check the API connection.");
+    }
+  };
   const handleSignOut = async () => {
     await signOut();
     setUser(null);
@@ -152,7 +211,7 @@ export default function App() {
       <Text style={styles.day}>{item.day}</Text><View style={styles.dayInfo}><Text style={styles.dayTitle}>{item.title}</Text><Text style={styles.dayDetail}>{item.detail}</Text></View>
       <Text style={[styles.dayState, item.state === "Today" && styles.goldText]}>{item.state}</Text>
     </View>)}</View>
-    <View style={styles.waterCard}><View><Text style={styles.cardEyebrow}>HYDRATION</Text><Text style={styles.waterTitle}>{water.toLocaleString()} ml <Text style={styles.mutedSmall}>logged today</Text></Text></View><Action label="+ 250 ml" secondary onPress={() => setWater((v) => v + 250)} /></View>
+    <View style={styles.waterCard}><View><Text style={styles.cardEyebrow}>HYDRATION</Text><Text style={styles.waterTitle}>{water.toLocaleString()} ml <Text style={styles.mutedSmall}>logged today</Text></Text>{waterError ? <Text style={styles.errorText}>{waterError}</Text> : null}</View><Action label="+ 250 ml" secondary onPress={() => { void addWater(250); }} /></View>
     <Text style={styles.footerNote}>TRAIN WITH INTENTION · RECOVER WITH PURPOSE</Text>
   </ScrollView>;
 
@@ -170,8 +229,9 @@ export default function App() {
 
   const renderProgress = () => <ScrollView contentContainerStyle={styles.content}>
     <Text style={styles.eyebrow}>YOUR TRAINING DATA</Text><Text style={styles.h1}>Progress</Text><Text style={styles.muted}>Build consistency before chasing numbers.</Text>
-    <View style={styles.statsGrid}><View style={styles.statCard}><Text style={styles.statValue}>0</Text><Text style={styles.statLabel}>SESSIONS THIS WEEK</Text></View><View style={styles.statCard}><Text style={styles.statValue}>—</Text><Text style={styles.statLabel}>BODY WEIGHT</Text></View><View style={styles.statCard}><Text style={styles.statValue}>0</Text><Text style={styles.statLabel}>PERSONAL RECORDS</Text></View><View style={styles.statCard}><Text style={styles.statValue}>0</Text><Text style={styles.statLabel}>TOTAL SETS</Text></View></View>
-    <View style={styles.card}><Text style={styles.cardEyebrow}>STRENGTH DEVELOPMENT</Text><Text style={styles.dayTitle}>Your trends will appear here</Text><Text style={styles.dayDetail}>Log workouts consistently to build your training history.</Text></View>
+    <View style={styles.statsGrid}><View style={styles.statCard}><Text style={styles.statValue}>{weeklySessions}</Text><Text style={styles.statLabel}>SESSIONS LAST 7 DAYS</Text></View><View style={styles.statCard}><Text style={styles.statValue}>{latestWeight === null ? "—" : latestWeight.toFixed(1)}</Text><Text style={styles.statLabel}>BODY WEIGHT · KG</Text></View><View style={styles.statCard}><Text style={styles.statValue}>0</Text><Text style={styles.statLabel}>PERSONAL RECORDS</Text></View><View style={styles.statCard}><Text style={styles.statValue}>0</Text><Text style={styles.statLabel}>TOTAL SETS</Text></View></View>
+    <View style={styles.card}><Text style={styles.cardEyebrow}>BODY WEIGHT</Text><Text style={styles.dayTitle}>Track your trend</Text><TextInput value={weightInput} onChangeText={setWeightInput} keyboardType="decimal-pad" placeholder="Weight in kg" placeholderTextColor={palette.muted} style={styles.setInput} /><Action label="SAVE WEIGHT" secondary onPress={() => { void saveBodyWeight(); }} />{weightStatus ? <Text style={styles.smallNote}>{weightStatus}</Text> : null}</View>
+    <View style={styles.card}><Text style={styles.cardEyebrow}>STRENGTH DEVELOPMENT</Text><Text style={styles.dayTitle}>Training history</Text><Text style={styles.dayDetail}>Your saved sessions will feed strength and volume trends in the analytics milestone.</Text></View>
     <Text style={styles.smallNote}>Progress charts and personal-record calculations are coming with the analytics module.</Text>
   </ScrollView>;
 
@@ -209,7 +269,7 @@ export default function App() {
             placeholder="—"
             placeholderTextColor={palette.muted}
           />
-          <TouchableOpacity onPress={() => toggleSet(key)} style={[styles.check, completed[key] && styles.checkDone]}>
+          <TouchableOpacity onPress={() => toggleSet(key, exercise.rest)} style={[styles.check, completed[key] && styles.checkDone]}>
             <Text style={styles.checkText}>{completed[key] ? "✓" : ""}</Text>
           </TouchableOpacity>
         </View>;
@@ -304,6 +364,7 @@ const styles = StyleSheet.create({
   profileOption: { flexDirection: "row", paddingVertical: 15, justifyContent: "space-between", borderBottomWidth: 1, borderBottomColor: "#292C30" },
   timerCard: { backgroundColor: palette.panel, borderWidth: 1, borderColor: palette.line, padding: 17, borderRadius: 14, flexDirection: "row", justifyContent: "space-between" },
   timer: { color: palette.ivory, fontSize: 25, fontWeight: "700", marginTop: 6, fontVariant: ["tabular-nums"] },
+  restCard: { backgroundColor: palette.panel2, borderColor: palette.gold, borderWidth: 1, borderRadius: 12, padding: 14, flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
   exerciseCard: { backgroundColor: palette.panel, borderWidth: 1, borderColor: palette.line, borderRadius: 14, padding: 15 },
   exerciseName: { color: palette.ivory, fontSize: 16, fontWeight: "700", marginBottom: 5 },
   setHeader: { flexDirection: "row", paddingTop: 17, paddingBottom: 8, borderBottomWidth: 1, borderBottomColor: palette.line },
