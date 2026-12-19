@@ -1,4 +1,6 @@
 import React, { useEffect, useMemo, useState } from "react";
+import AuthScreen from "./src/screens/AuthScreen";
+import { type AuthUser, restoreSession, signOut } from "./src/lib/api";
 import {
   SafeAreaView, ScrollView, StatusBar, StyleSheet, Text, TouchableOpacity,
   View,
@@ -45,6 +47,17 @@ export default function App() {
   const [water, setWater] = useState(0);
   const [seconds, setSeconds] = useState(0);
   const [finished, setFinished] = useState(false);
+  const [user, setUser] = useState<AuthUser | null>(null);
+  const [bootstrapping, setBootstrapping] = useState(true);
+
+  useEffect(() => {
+    let active = true;
+    restoreSession()
+      .then((restored) => { if (active) setUser(restored); })
+      .catch(() => { if (active) setUser(null); })
+      .finally(() => { if (active) setBootstrapping(false); });
+    return () => { active = false; };
+  }, []);
 
   useEffect(() => {
     if (!workoutOpen || finished) return;
@@ -56,6 +69,12 @@ export default function App() {
   const doneSets = Object.values(completed).filter(Boolean).length;
   const time = `${String(Math.floor(seconds / 60)).padStart(2, "0")}:${String(seconds % 60).padStart(2, "0")}`;
   const toggleSet = (key: string) => setCompleted((current) => ({ ...current, [key]: !current[key] }));
+  const handleSignOut = async () => {
+    await signOut();
+    setUser(null);
+    setTab("Today");
+    setWorkoutOpen(false);
+  };
 
   const renderToday = () => <ScrollView contentContainerStyle={styles.content}>
     <View style={styles.greeting}><Text style={styles.eyebrow}>TUESDAY · TRAINING DAY</Text><Text style={styles.h1}>Show up.{"\n"}Put in the work.</Text><Text style={styles.muted}>Small progress, repeated consistently.</Text></View>
@@ -95,7 +114,7 @@ export default function App() {
   const renderProfile = () => <ScrollView contentContainerStyle={styles.content}>
     <Text style={styles.eyebrow}>PREFERENCES</Text><Text style={styles.h1}>Your profile</Text>
     <View style={styles.card}><Text style={styles.cardEyebrow}>FITNESS GOAL</Text>{["Muscle building","Strength","Fat loss","General fitness"].map((goal) => <TouchableOpacity style={styles.profileOption} key={goal}><Text style={styles.dayTitle}>{goal}</Text><Text style={styles.mutedSmall}>›</Text></TouchableOpacity>)}</View>
-    <View style={styles.card}><Text style={styles.cardEyebrow}>ACCOUNT</Text><Text style={styles.dayTitle}>Sign-in and cloud sync</Text><Text style={styles.dayDetail}>Connect email, Google or Apple when authentication is configured.</Text></View>
+    <View style={styles.card}><Text style={styles.cardEyebrow}>ACCOUNT</Text><Text style={styles.dayTitle}>{user?.profile?.displayName || "OBSIDIAN member"}</Text><Text style={styles.dayDetail}>{user?.email}</Text><Action label="SIGN OUT" secondary onPress={() => { void handleSignOut(); }} /></View>
     <Text style={styles.smallNote}>Your profile, account and plan settings will be saved to your private account after the API integration milestone.</Text>
   </ScrollView>;
 
@@ -118,9 +137,16 @@ export default function App() {
     <Text style={styles.smallNote}>This first workout slice uses local demo state. Persistent offline storage and account sync are part of the next integration stage.</Text>
   </ScrollView>;
 
+  if (bootstrapping) {
+    return <SafeAreaView style={[styles.safe, { justifyContent: "center", alignItems: "center", gap: 24 }]}><StatusBar barStyle="light-content" backgroundColor={palette.bg} /><Brand /><Text style={styles.muted}>Restoring your session…</Text></SafeAreaView>;
+  }
+  if (!user) {
+    return <AuthScreen onAuthenticated={setUser} />;
+  }
+
   return <SafeAreaView style={styles.safe}>
     <StatusBar barStyle="light-content" backgroundColor={palette.bg} />
-    <View style={styles.header}><Brand /><TouchableOpacity style={styles.avatar}><Text style={styles.avatarText}>H</Text></TouchableOpacity></View>
+    <View style={styles.header}><Brand /><TouchableOpacity onPress={() => setTab("Profile")} style={styles.avatar}><Text style={styles.avatarText}>{(user.profile?.displayName || user.email).slice(0, 1).toUpperCase()}</Text></TouchableOpacity></View>
     {workoutOpen ? renderWorkout() : tab === "Today" ? renderToday() : tab === "Plan" ? renderPlan() : tab === "Progress" ? renderProgress() : renderProfile()}
     {!workoutOpen && <View style={styles.nav}>{(["Today", "Plan", "Progress", "Profile"] as Tab[]).map((item) =>
       <TouchableOpacity key={item} onPress={() => setTab(item)} style={styles.navItem}>
