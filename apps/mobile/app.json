@@ -1,0 +1,19 @@
+{
+  "expo": {
+    "name": "OBSIDIAN",
+    "slug": "obsidian-fitness",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "dark",
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.hardikog.obsidian"
+    },
+    "android": {
+      "package": "com.hardikog.obsidian",
+      "adaptiveIcon": {
+        "backgroundColor": "#090A0B"
+      }
+    }
+  }
+}
