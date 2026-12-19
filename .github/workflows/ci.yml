@@ -6,6 +6,9 @@ on:
       - ".bootstrap/**"
   pull_request:
     branches: [main]
+concurrency:
+  group: obsidian-ci-${{ github.ref }}
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
