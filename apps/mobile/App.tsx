@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from "react";
 import AuthScreen from "./src/screens/AuthScreen";
+import PlanBuilderScreen from "./src/screens/PlanBuilderScreen";
 import { ApiError, type AuthUser, apiRequest, restoreSession, signOut } from "./src/lib/api";
 import {
   SafeAreaView, ScrollView, StatusBar, StyleSheet, Text, TextInput, TouchableOpacity,
