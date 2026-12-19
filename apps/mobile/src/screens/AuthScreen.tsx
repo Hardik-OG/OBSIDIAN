@@ -1,9 +1,11 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import {
   ActivityIndicator, KeyboardAvoidingView, Platform, SafeAreaView, ScrollView,
   StatusBar, StyleSheet, Text, TextInput, TouchableOpacity, View,
 } from "react-native";
-import { ApiError, type AuthUser, registerAccount, signIn } from "../lib/api";
+import * as AppleAuthentication from "expo-apple-authentication";
+import GoogleSignInButton from "../components/GoogleSignInButton";
+import { ApiError, type AuthUser, registerAccount, signIn, signInWithProvider } from "../lib/api";
 
 const colors = {
   bg: "#090A0B", panel: "#17191C", line: "#30343A",
@@ -20,6 +22,54 @@ export default function AuthScreen({ onAuthenticated }: Props) {
   const [goal, setGoal] = useState("GENERAL_FITNESS");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [socialBusy, setSocialBusy] = useState(false);
+  const [appleAvailable, setAppleAvailable] = useState(false);
+
+  const googleIosClientId = process.env.EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID;
+  const googleAndroidClientId = process.env.EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID;
+  const googleWebClientId = process.env.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID;
+  const activeGoogleClientId = Platform.OS === "ios"
+    ? googleIosClientId
+    : Platform.OS === "android"
+      ? googleAndroidClientId
+      : googleWebClientId;
+
+  useEffect(() => {
+    if (Platform.OS !== "ios") return;
+    let mounted = true;
+    AppleAuthentication.isAvailableAsync()
+      .then((available) => { if (mounted) setAppleAvailable(available); })
+      .catch(() => { if (mounted) setAppleAvailable(false); });
+    return () => { mounted = false; };
+  }, []);
+
+  const completeSocialSignIn = async (provider: "google" | "apple", identityToken: string) => {
+    const user = await signInWithProvider(provider, identityToken);
+    onAuthenticated(user);
+  };
+
+  const signInWithApple = async () => {
+    if (socialBusy) return;
+    setError("");
+    setSocialBusy(true);
+    try {
+      const credential = await AppleAuthentication.signInAsync({
+        requestedScopes: [
+          AppleAuthentication.AppleAuthenticationScope.EMAIL,
+          AppleAuthentication.AppleAuthenticationScope.FULL_NAME,
+        ],
+      });
+      if (!credential.identityToken) {
+        throw new Error("Apple did not return an identity token. Please try again.");
+      }
+      await completeSocialSignIn("apple", credential.identityToken);
+    } catch (cause) {
+      if (cause instanceof Error && cause.message === "ERR_REQUEST_CANCELED") return;
+      setError(cause instanceof Error ? cause.message : "Apple sign-in failed. Check the Apple capability configuration.");
+    } finally {
+      setSocialBusy(false);
+    }
+  };
 
   const submit = async () => {
     setError("");
@@ -95,10 +145,37 @@ export default function AuthScreen({ onAuthenticated }: Props) {
           <TouchableOpacity disabled={busy} onPress={() => { void submit(); }} style={[styles.button, busy && styles.buttonBusy]}>
             {busy ? <ActivityIndicator color={colors.bg} /> : <Text style={styles.buttonText}>{mode === "login" ? "SIGN IN  →" : "CREATE ACCOUNT  →"}</Text>}
           </TouchableOpacity>
+          <View style={styles.socialDivider}><View style={styles.socialLine} /><Text style={styles.socialDividerText}>OR CONTINUE WITH</Text><View style={styles.socialLine} /></View>
+          {activeGoogleClientId ? (
+            <GoogleSignInButton
+              iosClientId={googleIosClientId}
+              androidClientId={googleAndroidClientId}
+              webClientId={googleWebClientId}
+              onIdentityToken={(token) => completeSocialSignIn("google", token)}
+              onError={setError}
+            />
+          ) : (
+            <Text style={styles.note}>Google sign-in needs the {Platform.OS === "ios" ? "iOS" : Platform.OS === "android" ? "Android" : "web"} OAuth client ID in the mobile build environment.</Text>
+          )}
+          {Platform.OS === "ios" && appleAvailable ? (
+            <View style={styles.appleButtonWrap}>
+              <AppleAuthentication.AppleAuthenticationButton
+                buttonType={AppleAuthentication.AppleAuthenticationButtonType.SIGN_IN}
+                buttonStyle={AppleAuthentication.AppleAuthenticationButtonStyle.BLACK}
+                cornerRadius={9}
+                style={styles.appleButton}
+                onPress={() => { void signInWithApple(); }}
+              />
+              {socialBusy ? <View style={styles.appleBusy}><ActivityIndicator color={colors.gold} /></View> : null}
+            </View>
+          ) : Platform.OS === "ios" ? (
+            <Text style={styles.note}>Sign in with Apple is not available on this device or build yet.</Text>
+          ) : (
+            <Text style={styles.note}>Sign in with Apple is currently enabled in the native iOS app. Android users can use email or Google.</Text>
+          )}
           <TouchableOpacity style={styles.switch} onPress={() => { setMode(mode === "login" ? "register" : "login"); setError(""); }}>
             <Text style={styles.switchText}>{mode === "login" ? "New to OBSIDIAN? " : "Already have an account? "}<Text style={styles.gold}>{mode === "login" ? "Create account" : "Sign in"}</Text></Text>
           </TouchableOpacity>
-          <Text style={styles.note}>Google and Apple sign-in will be enabled after their client IDs and native provider configuration are added.</Text>
         </ScrollView>
       </KeyboardAvoidingView>
     </SafeAreaView>
@@ -133,4 +210,10 @@ const styles = StyleSheet.create({
   switchText: { color: colors.muted, fontSize: 12 },
   gold: { color: colors.gold },
   note: { color: "#73777D", fontSize: 10, lineHeight: 16, textAlign: "center", marginTop: 5 },
+  socialDivider: { flexDirection: "row", alignItems: "center", gap: 10, marginTop: 4 },
+  socialLine: { flex: 1, height: 1, backgroundColor: colors.line },
+  socialDividerText: { color: colors.muted, fontSize: 8, letterSpacing: 1.1, fontWeight: "700" },
+  appleButtonWrap: { position: "relative" },
+  appleButton: { height: 48, width: "100%" },
+  appleBusy: { ...StyleSheet.absoluteFillObject, backgroundColor: "#090A0B55", alignItems: "center", justifyContent: "center", borderRadius: 9 },
 });
