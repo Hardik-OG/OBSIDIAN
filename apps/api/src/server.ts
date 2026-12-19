@@ -3,6 +3,9 @@ import cors from "cors";
 import express from "express";
 import { z } from "zod";
 import { authRouter } from "./routes/auth.js";
+import { profileRouter } from "./routes/profile.js";
+import { plansRouter } from "./routes/plans.js";
+import { workoutsRouter } from "./routes/workouts.js";
 
 const app = express();
 const port = Number(process.env.PORT ?? 4000);
@@ -21,6 +24,9 @@ const exercises = [
 
 app.get("/health", (_req, res) => res.json({ status: "ok", service: "obsidian-api", version: "0.1.0" }));
 app.use("/api/v1/auth", authRouter);
+app.use("/api/v1/profile", profileRouter);
+app.use("/api/v1/plans", plansRouter);
+app.use("/api/v1/workout-sessions", workoutsRouter);
 app.get("/api/v1/exercises", (_req, res) => res.json({ data: exercises }));
 
 const setSchema = z.object({
