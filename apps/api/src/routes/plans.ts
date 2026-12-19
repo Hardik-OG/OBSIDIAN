@@ -1,0 +1,119 @@
+import { Router } from "express";
+import { z } from "zod";
+import { prisma } from "../lib/prisma.js";
+import { requireAuth } from "../middleware/require-auth.js";
+
+export const plansRouter = Router();
+
+const planSchema = z.object({
+  name: z.string().trim().min(2).max(80),
+  days: z.array(z.object({
+    weekday: z.number().int().min(0).max(6),
+    title: z.string().trim().min(2).max(80),
+    exercises: z.array(z.object({
+      exerciseSlug: z.string().min(2).max(80),
+      order: z.number().int().min(0).max(40),
+      targetSets: z.number().int().min(1).max(12).default(3),
+      repMin: z.number().int().min(1).max(50).default(8),
+      repMax: z.number().int().min(1).max(100).default(12),
+      restSeconds: z.number().int().min(15).max(600).default(90),
+      supersetKey: z.string().max(20).optional(),
+      notes: z.string().max(500).optional(),
+    })).max(30),
+  })).max(7),
+});
+
+plansRouter.get("/", requireAuth, async (req, res) => {
+  const plans = await prisma.workoutPlan.findMany({
+    where: { userId: req.userId! },
+    orderBy: { updatedAt: "desc" },
+    include: {
+      days: {
+        orderBy: { weekday: "asc" },
+        include: {
+          exercises: {
+            orderBy: { order: "asc" },
+            include: { exercise: true },
+          },
+        },
+      },
+    },
+  });
+  res.json({ data: plans });
+});
+
+plansRouter.post("/", requireAuth, async (req, res) => {
+  const parsed = planSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: "Invalid workout plan", issues: parsed.error.issues });
+    return;
+  }
+
+  const slugs = [...new Set(parsed.data.days.flatMap((day) => day.exercises.map((exercise) => exercise.exerciseSlug)))];
+  const catalogue = await prisma.exercise.findMany({ where: { slug: { in: slugs } }, select: { id: true, slug: true } });
+  const bySlug = new Map(catalogue.map((exercise) => [exercise.slug, exercise.id]));
+  const missing = slugs.filter((slug) => !bySlug.has(slug));
+  if (missing.length) {
+    res.status(400).json({ error: "Unknown exercises", missingSlugs: missing });
+    return;
+  }
+
+  const plan = await prisma.workoutPlan.create({
+    data: {
+      userId: req.userId!,
+      name: parsed.data.name,
+      isTemplate: false,
+      days: {
+        create: parsed.data.days.map((day) => ({
+          weekday: day.weekday,
+          title: day.title,
+          exercises: {
+            create: day.exercises.map((exercise) => ({
+              exerciseId: bySlug.get(exercise.exerciseSlug)!,
+              order: exercise.order,
+              targetSets: exercise.targetSets,
+              repMin: exercise.repMin,
+              repMax: exercise.repMax,
+              restSeconds: exercise.restSeconds,
+              supersetKey: exercise.supersetKey,
+              notes: exercise.notes,
+            })),
+          },
+        })),
+      },
+    },
+    include: {
+      days: {
+        orderBy: { weekday: "asc" },
+        include: { exercises: { orderBy: { order: "asc" }, include: { exercise: true } } },
+      },
+    },
+  });
+  res.status(201).json({ plan });
+});
+
+plansRouter.get("/:id", requireAuth, async (req, res) => {
+  const plan = await prisma.workoutPlan.findFirst({
+    where: { id: req.params.id, userId: req.userId! },
+    include: {
+      days: {
+        orderBy: { weekday: "asc" },
+        include: { exercises: { orderBy: { order: "asc" }, include: { exercise: true } } },
+      },
+    },
+  });
+  if (!plan) {
+    res.status(404).json({ error: "Workout plan not found" });
+    return;
+  }
+  res.json({ plan });
+});
+
+plansRouter.delete("/:id", requireAuth, async (req, res) => {
+  const result = await prisma.workoutPlan.deleteMany({ where: { id: req.params.id, userId: req.userId! } });
+  if (result.count === 0) {
+    res.status(404).json({ error: "Workout plan not found" });
+    return;
+  }
+  res.status(204).send();
+});
