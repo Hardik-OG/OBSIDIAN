@@ -166,7 +166,7 @@ const styles = StyleSheet.create({
   dayRow: { flexDirection: "row", alignItems: "center", paddingVertical: 14, borderBottomWidth: 1, borderBottomColor: "#292C30", gap: 12 },
   day: { color: palette.gold, fontSize: 9, fontWeight: "800", letterSpacing: 1 },
   dayInfo: { flex: 1, gap: 3 },
-  dayTitle: { color: palette.ivory, fontSize: 13, fontWeight: "650" },
+  dayTitle: { color: palette.ivory, fontSize: 13, fontWeight: "600" },
   dayDetail: { color: palette.muted, fontSize: 10, lineHeight: 15 },
   dayState: { color: palette.muted, fontSize: 9 },
   goldText: { color: palette.gold },
