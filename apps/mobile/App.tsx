@@ -205,7 +205,7 @@ export default function App() {
       <View style={styles.heroTop}><Text style={styles.cardEyebrow}>TODAY'S SESSION</Text><Text style={styles.pill}>PULL A</Text></View>
       <Text style={styles.heroTitle}>Back & biceps</Text><Text style={styles.heroDetail}>4 exercises · 12 working sets · 45–60 min</Text>
       <View style={styles.muscleRow}><Text style={styles.muscleChip}>LATS</Text><Text style={styles.muscleChip}>UPPER BACK</Text><Text style={styles.muscleChip}>BICEPS</Text></View>
-      <Action label="START WORKOUT  →" onPress={() => { setWorkoutStartedAt(new Date().toISOString()); setSeconds(0); setCompleted({}); setSetValues({}); setWorkoutSaveError(""); setWorkoutOpen(true); setFinished(false); setTab("Today"); }} />
+      <Action label="START WORKOUT  →" onPress={() => { setWorkoutStartedAt(new Date().toISOString()); setSeconds(0); setRestRemaining(0); setCompleted({}); setSetValues({}); setWorkoutSaveError(""); setWorkoutOpen(true); setFinished(false); setTab("Today"); }} />
     </View>
     <SectionTitle right="VIEW WEEK">THIS WEEK</SectionTitle>
     <View style={styles.card}>{week.slice(0, 4).map((item) => <View style={styles.dayRow} key={item.day}>
@@ -247,6 +247,7 @@ export default function App() {
     <TouchableOpacity onPress={() => setWorkoutOpen(false)}><Text style={styles.sectionRight}>← BACK TO TODAY</Text></TouchableOpacity>
     <Text style={styles.eyebrow}>LIVE WORKOUT · PULL A</Text><Text style={styles.h1}>Back & biceps</Text>
     <View style={styles.timerCard}><View><Text style={styles.cardEyebrow}>SESSION TIME</Text><Text style={styles.timer}>{time}</Text></View><View><Text style={styles.cardEyebrow}>SETS COMPLETED</Text><Text style={styles.timer}>{doneSets}/{totalSets}</Text></View></View>
+    {restRemaining > 0 ? <View style={styles.restCard}><View><Text style={styles.cardEyebrow}>REST TIMER</Text><Text style={styles.timer}>{String(Math.floor(restRemaining / 60)).padStart(2, "0")}:{String(restRemaining % 60).padStart(2, "0")}</Text></View><TouchableOpacity onPress={() => setRestRemaining(0)}><Text style={styles.sectionRight}>SKIP REST</Text></TouchableOpacity></View> : null}
     {exercises.map((exercise) => <View style={styles.exerciseCard} key={exercise.id}>
       <Text style={styles.exerciseName}>{exercise.name}</Text><Text style={styles.dayDetail}>{exercise.focus} · Rest {exercise.rest}s · Target {exercise.reps} reps</Text>
       <View style={styles.setHeader}><Text style={styles.setHead}>SET</Text><Text style={styles.setHead}>REPS</Text><Text style={styles.setHead}>KG</Text><Text style={styles.setHead}>DONE</Text></View>
