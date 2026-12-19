@@ -11,7 +11,8 @@
     "db:migrate": "prisma migrate dev --schema prisma/schema.prisma",
     "db:deploy": "prisma migrate deploy --schema prisma/schema.prisma",
     "db:seed": "tsx prisma/seed.ts",
-    "db:reset-and-seed": "pnpm db:migrate && pnpm db:seed"
+    "db:reset-and-seed": "pnpm db:migrate && pnpm db:seed",
+    "db:push": "prisma db push --schema prisma/schema.prisma"
   },
   "dependencies": {
     "cors": "^2.8.5",
