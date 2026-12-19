@@ -2,6 +2,7 @@ import "dotenv/config";
 import cors from "cors";
 import express from "express";
 import { z } from "zod";
+import { authRouter } from "./routes/auth.js";
 
 const app = express();
 const port = Number(process.env.PORT ?? 4000);
@@ -19,6 +20,7 @@ const exercises = [
 ];
 
 app.get("/health", (_req, res) => res.json({ status: "ok", service: "obsidian-api", version: "0.1.0" }));
+app.use("/api/v1/auth", authRouter);
 app.get("/api/v1/exercises", (_req, res) => res.json({ data: exercises }));
 
 const setSchema = z.object({
@@ -35,12 +37,15 @@ const sessionSchema = z.object({
   sets: z.array(setSchema).max(200),
 });
 
-// Temporary, explicitly non-persistent API slice. Authentication and database-backed ownership
-// must be added before any public deployment or real user data is accepted.
+// Validation-only endpoint for the mobile workout prototype. Persisted, user-owned
+// workout routes are introduced after database migrations and auth are deployed.
 app.post("/api/v1/workout-sessions/validate", (req, res) => {
   const result = sessionSchema.safeParse(req.body);
-  if (!result.success) return res.status(400).json({ error: "Invalid workout session", issues: result.error.issues });
-  return res.status(200).json({ valid: true, setCount: result.data.sets.length });
+  if (!result.success) {
+    res.status(400).json({ error: "Invalid workout session", issues: result.error.issues });
+    return;
+  }
+  res.status(200).json({ valid: true, setCount: result.data.sets.length });
 });
 
 app.use((req, res) => res.status(404).json({ error: "Route not found", path: req.path }));
