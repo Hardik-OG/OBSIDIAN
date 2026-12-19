@@ -40,7 +40,17 @@ docs              Architecture, status and roadmap
 
 ## Current state
 
-This repository is in its foundation stage. Product scope and architecture are documented, but the complete app is not yet production-ready. Authentication providers, workout functionality, integrations, offline synchronization and native builds require implementation and verification.
+The repository now contains an Expo mobile app, Express API, PostgreSQL/Prisma data model, email and social authentication flows, onboarding, workout planning, session logging, hydration/body-weight tracking, analytics, and a Strava integration foundation.
+
+**This is an active development build, not a production-ready release.** Native share extensions, offline-first sync, background reminders/timers, production deployment, provider credentials, device testing, app-store signing and store approvals remain outstanding.
+
+See:
+- [Project status](docs/PROJECT_STATUS.md)
+- [Architecture](docs/ARCHITECTURE.md)
+- [Roadmap](docs/ROADMAP.md)
+- [Authentication setup](docs/AUTHENTICATION.md)
+- [Strava integration setup](docs/STRAVA.md)
+- [Local development](docs/LOCAL_DEVELOPMENT.md)
 
 See:
 - [Project status](docs/PROJECT_STATUS.md)
