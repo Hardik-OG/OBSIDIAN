@@ -152,6 +152,21 @@ export async function registerAccount(
   return result.user;
 }
 
+
+export async function signInWithProvider(
+  provider: "google" | "apple",
+  identityToken: string,
+): Promise<AuthUser> {
+  const response = await fetch(apiUrl(`/api/v1/auth/${provider}`), {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ identityToken }),
+  });
+  const result = await parseResponse<{ user: AuthUser } & TokenPair>(response);
+  await saveTokenPair(result);
+  return result.user;
+}
+
 export async function signOut(): Promise<void> {
   const refreshToken = await SecureStore.getItemAsync(REFRESH_KEY);
   if (refreshToken) {
