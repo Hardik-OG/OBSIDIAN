@@ -51,3 +51,24 @@ export async function issueTokenPair(userId: string) {
   const session = await createRefreshSession(userId);
   return { accessToken, ...session, tokenType: "Bearer" as const, expiresIn: 900 };
 }
+
+export async function rotateRefreshSession(sessionId: string, userId: string) {
+  const refreshToken = randomBytes(48).toString("base64url");
+  const expiresAt = new Date(Date.now() + REFRESH_TOKEN_DAYS * 24 * 60 * 60 * 1000);
+  const now = new Date();
+
+  const rotated = await prisma.$transaction(async (tx) => {
+    const claimed = await tx.authSession.updateMany({
+      where: { id: sessionId, userId, revokedAt: null, expiresAt: { gt: now } },
+      data: { revokedAt: now },
+    });
+    if (claimed.count !== 1) return false;
+
+    await tx.authSession.create({
+      data: { userId, refreshTokenHash: hashRefreshToken(refreshToken), expiresAt },
+    });
+    return true;
+  });
+
+  return rotated ? { refreshToken, refreshExpiresAt: expiresAt } : null;
+}
