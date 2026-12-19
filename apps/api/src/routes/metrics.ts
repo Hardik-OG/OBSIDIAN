@@ -79,3 +79,79 @@ metricsRouter.get("/summary", requireAuth, async (req, res) => {
     waterMlLast7Days: water.reduce((sum, entry) => sum + entry.amountMl, 0),
   });
 });
+
+
+metricsRouter.get("/analytics", requireAuth, async (req, res) => {
+  const since = new Date(Date.now() - 84 * 24 * 60 * 60 * 1000);
+  const sessions = await prisma.workoutSession.findMany({
+    where: { userId: req.userId!, startedAt: { gte: since }, finishedAt: { not: null } },
+    orderBy: { startedAt: "asc" },
+    select: {
+      startedAt: true,
+      exercises: {
+        select: {
+          exercise: { select: { slug: true, name: true } },
+          sets: {
+            where: { completed: true },
+            select: { reps: true, weightKg: true, completed: true },
+          },
+        },
+      },
+    },
+  });
+
+  const weekly = new Map<string, { weekStart: string; totalVolumeKg: number; workingSets: number; sessions: number }>();
+  const records = new Map<string, {
+    exerciseSlug: string;
+    exerciseName: string;
+    bestWeightKg: number;
+    bestEstimated1RmKg: number;
+    reps: number;
+    date: string;
+  }>();
+
+  for (const session of sessions) {
+    const date = new Date(session.startedAt);
+    const mondayOffset = (date.getDay() + 6) % 7;
+    date.setDate(date.getDate() - mondayOffset);
+    date.setHours(0, 0, 0, 0);
+    const weekStart = date.toISOString().slice(0, 10);
+    const bucket = weekly.get(weekStart) ?? {
+      weekStart,
+      totalVolumeKg: 0,
+      workingSets: 0,
+      sessions: 0,
+    };
+    bucket.sessions += 1;
+
+    for (const exerciseLog of session.exercises) {
+      const slug = exerciseLog.exercise.slug;
+      for (const set of exerciseLog.sets) {
+        if (!set.completed || !set.reps || !set.weightKg || set.weightKg <= 0) continue;
+        bucket.totalVolumeKg += set.reps * set.weightKg;
+        bucket.workingSets += 1;
+
+        // Epley estimate is shown as a training estimate, not a tested one-rep maximum.
+        const estimated1Rm = set.reps <= 12 ? set.weightKg * (1 + set.reps / 30) : set.weightKg;
+        const previous = records.get(slug);
+        if (!previous || estimated1Rm > previous.bestEstimated1RmKg) {
+          records.set(slug, {
+            exerciseSlug: slug,
+            exerciseName: exerciseLog.exercise.name,
+            bestWeightKg: set.weightKg,
+            bestEstimated1RmKg: Math.round(estimated1Rm * 10) / 10,
+            reps: set.reps,
+            date: session.startedAt.toISOString(),
+          });
+        }
+      }
+    }
+    weekly.set(weekStart, bucket);
+  }
+
+  res.json({
+    weeks: [...weekly.values()].sort((a, b) => a.weekStart.localeCompare(b.weekStart)),
+    personalRecords: [...records.values()].sort((a, b) => b.bestEstimated1RmKg - a.bestEstimated1RmKg),
+    totalSessions: sessions.length,
+  });
+});
