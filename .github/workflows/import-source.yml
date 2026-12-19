@@ -1,4 +1,4 @@
-name: Import OBSIDIAN application source
+name: Import OBSIDIAN source
 on:
   push:
     branches: [main]
@@ -8,22 +8,27 @@ permissions:
   contents: write
 jobs:
   import-source:
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Assemble and expand source
+      - name: Expand XZ source bundle
         shell: bash
         run: |
           set -euo pipefail
-          cat .bootstrap/parts/* > /tmp/obsidian.tar.gz.b64
-          base64 --decode /tmp/obsidian.tar.gz.b64 > /tmp/obsidian.tar.gz
-          tar -xzf /tmp/obsidian.tar.gz
+          if [[ ! -f .bootstrap/IMPORT_READY ]]; then
+            echo "Import marker is absent; skipping."
+            exit 0
+          fi
+          cat .bootstrap/parts/* > /tmp/obsidian-source.tar.xz.b64
+          base64 --decode /tmp/obsidian-source.tar.xz.b64 > /tmp/obsidian-source.tar.xz
+          tar -xJf /tmp/obsidian-source.tar.xz
           rm -rf .bootstrap
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add -A
           if git diff --cached --quiet; then
-            echo "No source changes to import."
+            echo "No application source changes."
             exit 0
           fi
           git commit -m "Build OBSIDIAN mobile app and API foundation"
