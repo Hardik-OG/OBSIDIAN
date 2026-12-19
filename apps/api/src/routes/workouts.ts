@@ -101,6 +101,7 @@ workoutsRouter.post("/", requireAuth, async (req, res) => {
 });
 
 workoutsRouter.patch("/:id/finish", requireAuth, async (req, res) => {
+  const sessionId = Array.isArray(req.params.id) ? req.params.id.join("") : req.params.id;
   const parsed = z.object({
     finishedAt: z.string().datetime().optional(),
     notes: z.string().max(2000).optional(),
@@ -111,13 +112,13 @@ workoutsRouter.patch("/:id/finish", requireAuth, async (req, res) => {
   }
 
   const result = await prisma.workoutSession.updateMany({
-    where: { id: req.params.id, userId: req.userId!, finishedAt: null },
+    where: { id: sessionId, userId: req.userId!, finishedAt: null },
     data: { finishedAt: parsed.data.finishedAt ? new Date(parsed.data.finishedAt) : new Date(), notes: parsed.data.notes },
   });
   if (!result.count) {
     res.status(404).json({ error: "Active workout session not found" });
     return;
   }
-  const session = await prisma.workoutSession.findUnique({ where: { id: req.params.id } });
+  const session = await prisma.workoutSession.findUnique({ where: { id: sessionId } });
   res.json({ session });
 });
