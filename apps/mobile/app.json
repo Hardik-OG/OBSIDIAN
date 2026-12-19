@@ -14,6 +14,9 @@
       "adaptiveIcon": {
         "backgroundColor": "#090A0B"
       }
-    }
+    },
+    "plugins": [
+      "expo-secure-store"
+    ]
   }
 }
