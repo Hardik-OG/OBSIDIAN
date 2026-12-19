@@ -9,8 +9,26 @@ on:
 permissions:
   contents: read
 jobs:
-  typecheck:
+  validate:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: obsidian
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d obsidian"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/obsidian?schema=public
+      AUTH_ACCESS_SECRET: obsidian-ci-only-secret-do-not-use-in-production-2026
+      CORS_ORIGIN: http://localhost:8081
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -19,6 +37,30 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: pnpm install --no-frozen-lockfile
-      - run: pnpm --filter @obsidian/api db:generate
-      - run: pnpm typecheck
+      - name: Install workspace dependencies
+        run: pnpm install --no-frozen-lockfile
+      - name: Generate Prisma Client
+        run: pnpm --filter @obsidian/api db:generate
+      - name: Sync test database schema
+        run: pnpm --filter @obsidian/api db:push
+      - name: Seed exercise library
+        run: pnpm --filter @obsidian/api db:seed
+      - name: Typecheck all workspace packages
+        run: pnpm typecheck
+      - name: Build API
+        run: pnpm --filter @obsidian/api build
+      - name: Run authenticated API smoke tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          pnpm --filter @obsidian/api start > /tmp/obsidian-api.log 2>&1 &
+          API_PID=$!
+          trap 'kill "$API_PID" 2>/dev/null || true' EXIT
+          for attempt in $(seq 1 30); do
+            if curl --fail --silent http://127.0.0.1:4000/health >/dev/null; then
+              break
+            fi
+            sleep 2
+          done
+          curl --fail --silent http://127.0.0.1:4000/health >/dev/null
+          node apps/api/scripts/smoke-test.mjs
