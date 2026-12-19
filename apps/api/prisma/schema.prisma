@@ -28,6 +28,7 @@ model User {
   updatedAt      DateTime        @updatedAt
   profile        FitnessProfile?
   identities     AuthIdentity[]
+  authSessions   AuthSession[]
   plans          WorkoutPlan[]
   sessions       WorkoutSession[]
   bodyWeights    BodyWeight[]
@@ -161,4 +162,17 @@ model WaterLog {
   loggedAt    DateTime @default(now())
   user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
   @@index([userId, loggedAt])
+}
+
+
+model AuthSession {
+  id                String   @id @default(cuid())
+  userId            String
+  refreshTokenHash  String   @unique
+  expiresAt          DateTime
+  revokedAt          DateTime?
+  createdAt          DateTime @default(now())
+  user               User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, expiresAt])
 }
