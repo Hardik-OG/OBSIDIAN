@@ -1,10 +1,12 @@
 import { Router } from "express";
+import type { Provider } from "@prisma/client";
 import { rateLimit } from "express-rate-limit";
 import { z } from "zod";
 import bcrypt from "bcryptjs";
 import { prisma } from "../lib/prisma.js";
 import { hashRefreshToken, issueTokenPair, createAccessToken, createRefreshSession } from "../lib/auth-tokens.js";
 import { requireAuth } from "../middleware/require-auth.js";
+import { verifyAppleIdentity, verifyGoogleIdentity, type VerifiedIdentity } from "../lib/oauth.js";
 
 export const authRouter = Router();
 
@@ -138,4 +140,115 @@ authRouter.get("/me", requireAuth, async (req, res) => {
     return;
   }
   res.json({ user });
+});
+
+
+const socialSchema = z.object({
+  identityToken: z.string().min(100).max(12000),
+});
+
+async function findOrCreateProviderUser(identity: VerifiedIdentity) {
+  const selectUser = { id: true, email: true, createdAt: true, profile: true } as const;
+  const existingIdentity = await prisma.authIdentity.findUnique({
+    where: {
+      provider_providerSubject: {
+        provider: identity.provider as Provider,
+        providerSubject: identity.subject,
+      },
+    },
+    select: { user: { select: selectUser } },
+  });
+  if (existingIdentity) return existingIdentity.user;
+
+  if (!identity.email || !identity.emailVerified) {
+    throw new Error("VERIFIED_EMAIL_REQUIRED");
+  }
+
+  const existingUser = await prisma.user.findUnique({
+    where: { email: identity.email },
+    select: { id: true },
+  });
+
+  if (existingUser) {
+    await prisma.authIdentity.create({
+      data: {
+        userId: existingUser.id,
+        provider: identity.provider as Provider,
+        providerSubject: identity.subject,
+      },
+    });
+    return prisma.user.findUniqueOrThrow({
+      where: { id: existingUser.id },
+      select: selectUser,
+    });
+  }
+
+  return prisma.user.create({
+    data: {
+      email: identity.email,
+      identities: {
+        create: {
+          provider: identity.provider as Provider,
+          providerSubject: identity.subject,
+        },
+      },
+      profile: {
+        create: {
+          displayName: identity.displayName ?? undefined,
+          goal: "GENERAL_FITNESS",
+        },
+      },
+    },
+    select: selectUser,
+  });
+}
+
+authRouter.post("/google", authLimiter, async (req, res) => {
+  const parsed = socialSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: "A valid Google identity token is required" });
+    return;
+  }
+
+  try {
+    const identity = await verifyGoogleIdentity(parsed.data.identityToken);
+    const user = await findOrCreateProviderUser(identity);
+    const tokens = await issueTokenPair(user.id);
+    res.json({ user, ...tokens });
+  } catch (error) {
+    if (error instanceof Error && error.message === "GOOGLE_SIGN_IN_NOT_CONFIGURED") {
+      res.status(503).json({ error: "Google Sign-In has not been configured for this app yet" });
+      return;
+    }
+    if (error instanceof Error && error.message === "VERIFIED_EMAIL_REQUIRED") {
+      res.status(401).json({ error: "Google must provide a verified email for first-time sign-in" });
+      return;
+    }
+    res.status(401).json({ error: "Google identity token is invalid or expired" });
+  }
+});
+
+authRouter.post("/apple", authLimiter, async (req, res) => {
+  const parsed = socialSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: "A valid Apple identity token is required" });
+    return;
+  }
+
+  try {
+    const identity = await verifyAppleIdentity(parsed.data.identityToken);
+    const user = await findOrCreateProviderUser(identity);
+    const tokens = await issueTokenPair(user.id);
+    res.json({ user, ...tokens });
+  } catch (error) {
+    if (error instanceof Error && error.message === "APPLE_SIGN_IN_NOT_CONFIGURED") {
+      res.status(503).json({ error: "Apple Sign-In has not been configured for this app yet" });
+      return;
+    }
+    if (error instanceof Error && error.message === "VERIFIED_EMAIL_REQUIRED") {
+      res.status(401).json({ error: "Apple must provide a verified email on first-time sign-in" });
+      return;
+    }
+    res.status(401).json({ error: "Apple identity token is invalid or expired" });
+  }
 });
