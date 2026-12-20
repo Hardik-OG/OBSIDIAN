@@ -98,11 +98,28 @@ async function main() {
       exercises: [{
         exerciseSlug: "lat-pulldown",
         order: 0,
-        sets: [{ setNumber: 1, reps: 10, weightKg: 35, rpe: 7, completed: true }],
+        sets: [
+          { setNumber: 1, reps: 10, weightKg: 35, rpe: 7, completed: true },
+          { setNumber: 2, reps: 9, weightKg: 35, rpe: 8, completed: true },
+          { setNumber: 3, reps: 8, weightKg: 32.5, rpe: 8, completed: true },
+        ],
       }],
     },
   });
-  if (session.data.session.exercises[0].sets[0].weightKg !== 35) throw new Error("Workout set was not persisted.");
+  const savedSets = session.data.session.exercises[0].sets;
+  if (
+    savedSets.length !== 3 ||
+    savedSets[0].weightKg !== 35 ||
+    savedSets[1].reps !== 9 ||
+    savedSets[2].weightKg !== 32.5 ||
+    savedSets.some((set) => !set.completed)
+  ) {
+    throw new Error("Multi-set workout data was not persisted correctly.");
+  }
+
+  const recentSessions = await request("/api/v1/workout-sessions/recent", { token: accessToken });
+  const savedRecentSets = recentSessions.data[0]?.exercises[0]?.sets ?? [];
+  if (savedRecentSets.length !== 3) throw new Error("Recent workout response did not return all three sets.");
 
   await request(`/api/v1/workout-sessions/${session.data.session.id}/finish`, {
     method: "PATCH", token: accessToken, body: { finishedAt: new Date().toISOString() },
@@ -123,7 +140,7 @@ async function main() {
   await request("/api/v1/auth/logout", { method: "POST", body: { refreshToken } });
   await expectStatus("/api/v1/auth/refresh", 401, { method: "POST", body: { refreshToken } });
 
-  console.log("OBSIDIAN API smoke tests passed: auth, rotation, profile, catalogue, templates, custom plans, workout logs, hydration and body-weight metrics.");
+  console.log("OBSIDIAN API smoke tests passed: auth, rotation, profile, catalogue, templates, custom plans, multi-set workout persistence, hydration and body-weight metrics.");
 }
 
 main().catch((error) => {
