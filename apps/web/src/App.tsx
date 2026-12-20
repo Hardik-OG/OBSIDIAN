@@ -352,9 +352,75 @@ export default function App() {
             {currentPlan ? <div className="training-grid">{[...currentPlan.days].sort((a,b) => a.weekday-b.weekday).map((day) => <article className="day-card" key={day.id}><div className="day-card-top"><span>{weekDays[day.weekday]}</span><span className="day-count">{day.exercises.length ? day.exercises.length + " movements" : "Recovery"}</span></div><h3>{day.title}</h3>{day.exercises.length ? <div className="exercise-list">{day.exercises.map((item) => <div className="exercise-row" key={item.id}><span>{item.exercise.name}</span><small>{item.targetSets} × {item.repMin}–{item.repMax}</small></div>)}</div> : <p className="muted">Keep the day easy. Walk, run or recover.</p>}{day.exercises.length > 0 && <button className="outline full" onClick={() => openLogger(day)}>Log this workout ↗</button>}</article>)}</div> : <Empty title="No plan yet" body="Create a ready-made six-day Push / Pull / Legs template with Sunday reserved for running." action={<button className="primary" onClick={createTemplate} disabled={busy}>Create plan ↗</button>} />}
           </section>}
 
-          {tab === "Progress" && <div className="progress-layout"><section className="panel"><div className="panel-heading"><div><p className="eyebrow">WEEKLY VOLUME</p><h3>Training volume</h3><p className="muted">Volume calculated from your completed sets.</p></div></div>{analytics?.weeks.length ? <div className="chart">{analytics.weeks.slice(-12).map((week) => <div className="bar-column" key={week.weekStart}><div className="bar-value">{Math.round(week.totalVolumeKg / 100) / 10}t</div><div className="bar-track"><div className="bar-fill" style={{ height: Math.max(4, (week.totalVolumeKg / maxVolume) * 100) + "%" }} /></div><small>{dateLabel(week.weekStart)}</small></div>)}</div> : <p className="muted empty-inline">Log completed sets to build your training chart.</p>}</section>
-            <section className="panel"><div className="panel-heading"><div><p className="eyebrow">PERSONAL RECORDS</p><h3>Strength estimates</h3><p className="muted">Estimates based on your logged sets.</p></div></div>{analytics?.personalRecords.length ? <div className="record-list">{analytics.personalRecords.slice(0,8).map((record) => <div className="record-row" key={record.exerciseSlug}><div><strong>{record.exerciseName}</strong><small>{record.reps} reps · {dateLabel(record.date)}</small></div><b>{record.bestEstimated1RmKg} <small>kg est.</small></b></div>)}</div> : <p className="muted empty-inline">Your estimated records will appear after you log weighted sets.</p>}</section>
-            <section className="panel"><div className="panel-heading"><div><p className="eyebrow">SESSION HISTORY</p><h3>Recent workouts</h3></div></div>{sessions.length ? <div className="record-list">{sessions.slice(0,10).map((session) => <div className="record-row" key={session.id}><div><strong>{session.title}</strong><small>{dateLabel(session.startedAt)} · {session.exercises.length} exercises</small></div><b>{session.exercises.reduce((total, item) => total + item.sets.filter((set) => set.completed).length, 0)} <small>sets</small></b></div>)}</div> : <p className="muted empty-inline">No saved sessions yet.</p>}</section></div>}
+          {tab === "Progress" && <div className="progress-page">
+            <section className="progress-intro">
+              <p className="eyebrow">TRAINING ANALYTICS</p>
+              <h2>Your work, measured.</h2>
+              <p className="muted">A clear view of your training load, strength and consistency.</p>
+            </section>
+            <section className="progress-summary">
+              <article className="progress-metric">
+                <span>SESSIONS TRACKED</span>
+                <strong>{analytics?.totalSessions ?? sessions.length}</strong>
+                <small>Completed workouts</small>
+              </article>
+              <article className="progress-metric">
+                <span>LATEST WEEK VOLUME</span>
+                <strong>{analytics?.weeks.length ? Math.round(analytics.weeks[analytics.weeks.length - 1].totalVolumeKg).toLocaleString() : "—"}<em>{analytics?.weeks.length ? "kg" : ""}</em></strong>
+                <small>Reps × load across completed sets</small>
+              </article>
+              <article className="progress-metric">
+                <span>STRENGTH RECORDS</span>
+                <strong>{analytics?.personalRecords.length ?? 0}</strong>
+                <small>Estimated one-rep maxes</small>
+              </article>
+            </section>
+            <div className="progress-layout">
+              <section className="panel progress-volume-panel">
+                <div className="panel-heading">
+                  <div>
+                    <p className="eyebrow">LAST 12 WEEKS</p>
+                    <h3>Training volume</h3>
+                    <p className="muted">Total weight moved in your completed working sets.</p>
+                  </div>
+                  <span className="chart-unit">VOLUME · KG</span>
+                </div>
+                {analytics?.weeks.length ? <div className="chart">
+                  {analytics.weeks.slice(-12).map((week) => <div className="bar-column" key={week.weekStart}>
+                    <div className="bar-value">{Math.round(week.totalVolumeKg / 100) / 10}t</div>
+                    <div className="bar-track"><div className="bar-fill" style={{ height: Math.max(4, (week.totalVolumeKg / maxVolume) * 100) + "%" }} /></div>
+                    <small>{dateLabel(week.weekStart)}</small>
+                  </div>)}
+                </div> : <div className="progress-empty"><strong>Your volume trend starts with your next workout.</strong><p>Log completed sets with reps and weight to see weekly training volume here.</p></div>}
+              </section>
+              <section className="panel progress-records-panel">
+                <div className="panel-heading">
+                  <div>
+                    <p className="eyebrow">PERSONAL RECORDS</p>
+                    <h3>Strength estimates</h3>
+                    <p className="muted">Estimated one-rep max, based on your logged sets.</p>
+                  </div>
+                </div>
+                {analytics?.personalRecords.length ? <div className="record-list progress-record-list">{analytics.personalRecords.slice(0, 8).map((record) => <div className="record-row progress-record-row" key={record.exerciseSlug}>
+                  <div><strong>{record.exerciseName}</strong><small>{record.reps} reps · {dateLabel(record.date)}</small></div>
+                  <b>{record.bestEstimated1RmKg}<small>kg est. 1RM</small></b>
+                </div>)}</div> : <div className="progress-empty compact"><strong>Your strongest sets will appear here.</strong><p>Records are calculated from completed weighted sets.</p></div>}
+              </section>
+              <section className="panel progress-history-panel">
+                <div className="panel-heading">
+                  <div>
+                    <p className="eyebrow">SESSION HISTORY</p>
+                    <h3>Recent workouts</h3>
+                  </div>
+                  <span className="chart-unit">{sessions.length} RECORDED</span>
+                </div>
+                {sessions.length ? <div className="record-list progress-history-list">{sessions.slice(0, 6).map((session) => <div className="record-row progress-history-row" key={session.id}>
+                  <div><strong>{session.title}</strong><small>{dateLabel(session.startedAt)} · {session.exercises.length} exercises</small></div>
+                  <b>{session.exercises.reduce((total, item) => total + item.sets.filter((set) => set.completed).length, 0)}<small>sets</small></b>
+                </div>)}</div> : <div className="progress-empty compact"><strong>No workouts recorded yet.</strong><p>Your completed sessions will build this history.</p></div>}
+              </section>
+            </div>
+          </div>}
 
           {tab === "Body & hydration" && <div className="body-grid"><section className="panel"><p className="eyebrow">BODY WEIGHT</p><h3>Your recorded weigh-ins.</h3><form className="inline-form" onSubmit={addWeight}><label>Weight (kg)<input type="number" min="20" max="400" step="0.1" value={weightInput} onChange={(e) => setWeightInput(e.target.value)} placeholder="e.g. 80.0" required /></label><button className="primary">Save entry ↗</button></form><div className="record-list">{weights.slice(0,12).map((entry) => <div className="record-row" key={entry.id}><span>{dateLabel(entry.measuredAt)}</span><strong>{entry.weightKg} kg</strong></div>)}</div>{!weights.length && <p className="muted empty-inline">Your body-weight history will appear here.</p>}</section>
             <section className="panel hydration-panel"><p className="eyebrow">HYDRATION</p><h3>Water intake today.</h3><div className="water-total"><strong>{(water.totalMl / 1000).toFixed(2)}</strong><span>litres logged today</span></div><div className="water-meter"><span style={{ width: Math.min(100, water.totalMl / 3000 * 100) + "%" }} /></div><p className="muted">The bar uses 3.0 L as a reference point.</p><div className="water-actions"><button className="outline" onClick={() => void addWater(250)}>+ 250 ml</button><button className="outline" onClick={() => void addWater(500)}>+ 500 ml</button><button className="outline" onClick={() => void addWater(750)}>+ 750 ml</button></div><div className="record-list">{water.data.slice(-6).reverse().map((entry) => <div className="record-row" key={entry.id}><span>{new Date(entry.loggedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</span><strong>{entry.amountMl} ml</strong></div>)}</div></section></div>}
