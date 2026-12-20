@@ -30,6 +30,7 @@ jobs:
           --health-retries 10
     env:
       DATABASE_URL: postgresql://postgres:postgres@localhost:5432/obsidian?schema=public
+      DIRECT_URL: postgresql://postgres:postgres@localhost:5432/obsidian?schema=public
       AUTH_ACCESS_SECRET: obsidian-ci-only-secret-do-not-use-in-production-2026
       CORS_ORIGIN: http://localhost:8081,http://localhost:5173
     steps:
