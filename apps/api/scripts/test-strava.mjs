@@ -24,6 +24,7 @@ test("Strava OAuth, sync, ownership, disconnect, and reconnect", async () => {
   let refreshCount = 0;
   let rejectRefresh = false;
   let temporaryRefreshFailure = false;
+  let refreshRateLimited = false;
   let refreshBarrier = null;
   let authTokenCounter = 0;
   const validRefreshTokens = new Set();
@@ -44,6 +45,7 @@ test("Strava OAuth, sync, ownership, disconnect, and reconnect", async () => {
       const body = JSON.parse(init.body ?? "{}");
       if (body.grant_type === "refresh_token") {
         refreshRequestTokens.push(body.refresh_token);
+        if (refreshRateLimited) return new Response(JSON.stringify({ message: "rate limit exceeded" }), { status: 429 });
         if (temporaryRefreshFailure) return new Response(JSON.stringify({ message: "provider temporarily unavailable" }), { status: 503 });
         if (rejectRefresh || !validRefreshTokens.has(body.refresh_token) || usedRefreshTokens.has(body.refresh_token)) {
           return new Response(JSON.stringify({ message: "invalid refresh token" }), { status: 400 });
@@ -261,6 +263,20 @@ test("Strava OAuth, sync, ownership, disconnect, and reconnect", async () => {
     temporaryRefreshFailure = false;
     const retryAfterTemporaryFailure = await api2("/api/v1/strava/sync", { method: "POST", token: tokenA, body: {} });
     assert.equal(retryAfterTemporaryFailure.status, 200);
+
+    // An explicit provider rate limit must not invalidate the saved connection.
+    await prisma.stravaConnection.update({ where: { athleteId: "1001" }, data: { expiresAt: new Date(Date.now() - 1000) } });
+    const beforeRateLimitedRefresh = await prisma.stravaConnection.findUnique({ where: { athleteId: "1001" } });
+    refreshRateLimited = true;
+    const rateLimitedRefresh = await api("/api/v1/strava/sync", { method: "POST", token: tokenA, body: {} });
+    assert.equal(rateLimitedRefresh.status, 429);
+    assert.match((await rateLimitedRefresh.json()).error, /rate limit/i);
+    const afterRateLimitedRefresh = await prisma.stravaConnection.findUnique({ where: { athleteId: "1001" } });
+    assert.equal(afterRateLimitedRefresh.requiresReconnect, false);
+    assert.equal(afterRateLimitedRefresh.refreshTokenEncrypted, beforeRateLimitedRefresh.refreshTokenEncrypted);
+    refreshRateLimited = false;
+    const retryAfterRateLimit = await api2("/api/v1/strava/sync", { method: "POST", token: tokenA, body: {} });
+    assert.equal(retryAfterRateLimit.status, 200);
 
     await prisma.stravaConnection.update({ where: { athleteId: "1001" }, data: { expiresAt: new Date(Date.now() - 1000) } });
     rejectRefresh = true;
