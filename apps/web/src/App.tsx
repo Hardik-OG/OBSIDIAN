@@ -9,6 +9,7 @@ import {
   saveTokens,
   setAuthExpiredHandler,
 } from "./lib/api";
+import { createSubmissionGate, submitAuthRequest } from "./lib/auth";
 import StravaPanel from "./components/StravaPanel";
 
 type User = { id: string; email: string; profile?: { displayName?: string | null; goal?: string } | null };
@@ -71,6 +72,7 @@ function getExerciseLogGuidance(exercise: Exercise) {
 }
 
 export default function App() {
+  const [authSubmissionGate] = useState(createSubmissionGate);
   const [user, setUser] = useState<User | null>(null);
   const [checking, setChecking] = useState(true);
   const [authMode, setAuthMode] = useState<"login" | "register">("login");
@@ -152,22 +154,25 @@ export default function App() {
 
   async function handleAuth(event: FormEvent) {
     event.preventDefault();
+    if (!authSubmissionGate.enter()) return;
     setBusy(true); setError("");
     try {
-      const path = authMode === "login" ? "/api/v1/auth/login" : "/api/v1/auth/register";
-      const body = authMode === "login"
-        ? { email, password }
-        : { email, password, displayName, goal };
-      const result = await fetch(API_URL + path, {
-        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+      const payload = await submitAuthRequest<User>({
+        apiUrl: API_URL,
+        mode: authMode,
+        email,
+        password,
+        displayName,
+        goal,
       });
-      const payload = await result.json().catch(() => ({}));
-      if (!result.ok) throw new Error(payload.error || "Unable to sign in.");
-      saveTokens(payload);
+      saveTokens({ accessToken: payload.accessToken, refreshToken: payload.refreshToken });
       setUser(payload.user);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Something went wrong.");
-    } finally { setBusy(false); }
+    } finally {
+      authSubmissionGate.leave();
+      setBusy(false);
+    }
   }
 
   async function logout() {
