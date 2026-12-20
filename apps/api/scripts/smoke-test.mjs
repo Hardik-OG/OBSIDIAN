@@ -37,6 +37,17 @@ async function expectStatus(path, expected, options = {}) {
   return response;
 }
 
+function responseDataArray(response, endpoint) {
+  const payload = response?.data;
+  if (!payload || typeof payload !== "object" || !Object.prototype.hasOwnProperty.call(payload, "data")) {
+    throw new Error(`${endpoint} response is missing its data envelope.`);
+  }
+  if (!Array.isArray(payload.data)) {
+    throw new Error(`${endpoint} response data envelope is not an array.`);
+  }
+  return payload.data;
+}
+
 async function main() {
   const health = await request("/health");
   if (health.data.status !== "ok") throw new Error("Health endpoint did not return ok.");
@@ -54,6 +65,7 @@ async function main() {
   if (me.data.user.id !== userId) throw new Error("Authenticated identity did not match.");
 
   await expectStatus("/api/v1/auth/me", 401);
+  await expectStatus("/api/v1/profile", 401);
   const refresh = await request("/api/v1/auth/refresh", { method: "POST", body: { refreshToken } });
   const oldRefreshToken = refreshToken;
   accessToken = refresh.data.accessToken;
@@ -68,7 +80,8 @@ async function main() {
   if (profile.data.profile.goal !== "STRENGTH") throw new Error("Profile update did not persist.");
 
   const exercises = await request("/api/v1/exercises");
-  if (!exercises.data.data.some((exercise) => exercise.id === "lat-pulldown")) {
+  const exerciseList = responseDataArray(exercises, "/api/v1/exercises");
+  if (!exerciseList.some((exercise) => exercise.id === "lat-pulldown")) {
     throw new Error("Seeded exercise catalogue is missing lat-pulldown.");
   }
 
@@ -139,7 +152,7 @@ async function main() {
   }
 
   const recentBeforeInvalidPlans = await request("/api/v1/workout-sessions/recent", { token: accessToken });
-  const sessionCountBeforeInvalidPlans = recentBeforeInvalidPlans.data.data.length;
+  const sessionCountBeforeInvalidPlans = responseDataArray(recentBeforeInvalidPlans, "/api/v1/workout-sessions/recent").length;
   const invalidPlanIds = [
     { label: "empty", planId: "", expectedStatus: 400 },
     { label: "whitespace-only", planId: "   ", expectedStatus: 400 },
@@ -159,7 +172,8 @@ async function main() {
       }
     }
     const currentSessions = await request("/api/v1/workout-sessions/recent", { token: accessToken });
-    if (currentSessions.data.data.length !== sessionCountBeforeInvalidPlans) {
+    const currentSessionList = responseDataArray(currentSessions, "/api/v1/workout-sessions/recent");
+    if (currentSessionList.length !== sessionCountBeforeInvalidPlans) {
       throw new Error(`The ${label} planId request created a workout session.`);
     }
   }
@@ -170,7 +184,10 @@ async function main() {
   });
   await expectStatus(`/api/v1/plans/${template.data.plan.id}`, 404, { token: otherAccount.data.accessToken });
   const otherPlans = await request("/api/v1/plans", { token: otherAccount.data.accessToken });
-  if (otherPlans.data.length !== 0) throw new Error("A different user received another account's plans.");
+  const otherPlanList = responseDataArray(otherPlans, "/api/v1/plans");
+  if (otherPlanList.length !== 0) {
+    throw new Error(`Cross-account plan isolation failed: expected no plans, received ${otherPlanList.length}.`);
+  }
   await expectStatus("/api/v1/workout-sessions", 404, {
     method: "POST",
     token: otherAccount.data.accessToken,
@@ -183,9 +200,12 @@ async function main() {
     idempotencyKey: sessionRequestKey,
   });
   const otherRecentSessions = await request("/api/v1/workout-sessions/recent", { token: otherAccount.data.accessToken });
-  if (otherRecentSessions.data.length !== 0) throw new Error("A different user received another account's workout history.");
+  const otherSessionList = responseDataArray(otherRecentSessions, "/api/v1/workout-sessions/recent");
+  if (otherSessionList.length !== 0) {
+    throw new Error(`Cross-account session isolation failed: expected no sessions, received ${otherSessionList.length}.`);
+  }
 
-  await expectStatus("/api/v1/workout-sessions", 400, {
+  const duplicateSetResponse = await expectStatus("/api/v1/workout-sessions", 400, {
     method: "POST",
     token: accessToken,
     body: {
@@ -200,6 +220,13 @@ async function main() {
       }],
     },
   });
+  const duplicateSetResult = await duplicateSetResponse.json();
+  if (
+    duplicateSetResult.error !== "Invalid workout session" ||
+    !duplicateSetResult.issues?.some((issue) => issue.path.includes("setNumber"))
+  ) {
+    throw new Error("Duplicate set numbers were not identified as an invalid workout field.");
+  }
   const savedSets = session.data.session.exercises[0].sets;
   if (
     savedSets.length !== 3 ||
@@ -212,26 +239,32 @@ async function main() {
   }
 
   const recentSessions = await request("/api/v1/workout-sessions/recent", { token: accessToken });
-  if (recentSessions.data.data.length !== 2) throw new Error("A repeated or invalid workout request changed the expected session count.");
-  if (!recentSessions.data.data.some((item) => item.planId === workoutPayload.planId)) {
+  const recentSessionList = responseDataArray(recentSessions, "/api/v1/workout-sessions/recent");
+  if (recentSessionList.length !== 2) {
+    throw new Error(`Expected two recent sessions after retries and rejected requests, received ${recentSessionList.length}.`);
+  }
+  if (!recentSessionList.some((item) => item.planId === workoutPayload.planId)) {
     throw new Error("The owned plan association was missing from recent workout history.");
   }
-  if (!recentSessions.data.data.some((item) => item.id === unassociatedSession.data.session.id && item.planId === null)) {
+  if (!recentSessionList.some((item) => item.id === unassociatedSession.data.session.id && item.planId === null)) {
     throw new Error("The unassociated workout was missing from recent workout history.");
   }
-  const savedRecentSets = recentSessions.data.data[0]?.exercises[0]?.sets ?? [];
+  const savedRecentSets = recentSessionList[0]?.exercises[0]?.sets ?? [];
   if (savedRecentSets.length !== 3) throw new Error("Recent workout response did not return all three sets.");
 
-  await request(`/api/v1/workout-sessions/${session.data.session.id}/finish`, {
+  const finishedSession = await request(`/api/v1/workout-sessions/${session.data.session.id}/finish`, {
     method: "PATCH", token: accessToken, body: { finishedAt: new Date().toISOString() },
   });
+  if (!finishedSession.data.session.finishedAt) throw new Error("Workout finish did not persist finishedAt.");
 
-  await request("/api/v1/metrics/body-weight", {
+  const bodyWeight = await request("/api/v1/metrics/body-weight", {
     method: "POST", token: accessToken, body: { weightKg: 80.2 },
   });
-  await request("/api/v1/metrics/hydration", {
+  if (bodyWeight.data.entry.weightKg !== 80.2) throw new Error("Body-weight entry did not persist.");
+  const hydration = await request("/api/v1/metrics/hydration", {
     method: "POST", token: accessToken, body: { amountMl: 250 },
   });
+  if (hydration.data.entry.amountMl !== 250) throw new Error("Hydration entry did not persist.");
 
   const summary = await request("/api/v1/metrics/summary", { token: accessToken });
   if (summary.data.sessionsLast7Days !== 2 || summary.data.latestWeightKg !== 80.2) {
@@ -241,7 +274,7 @@ async function main() {
   await request("/api/v1/auth/logout", { method: "POST", body: { refreshToken } });
   await expectStatus("/api/v1/auth/refresh", 401, { method: "POST", body: { refreshToken } });
 
-  console.log("OBSIDIAN API smoke tests passed: auth, rotation, profile, catalogue, plans, concurrent idempotent workout creation, ownership, multi-set persistence and metrics.");
+  console.log("OBSIDIAN API smoke tests passed: auth and refresh rotation, profile authorization, catalogue and plans, plan validation, concurrent idempotent workout creation, cross-account isolation, duplicate-set rejection, multi-set persistence, history, workout completion and metrics.");
 }
 
 main().catch((error) => {
