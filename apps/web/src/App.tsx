@@ -7,6 +7,7 @@ const REFRESH_KEY = "obsidian.web.refresh";
 
 type User = { id: string; email: string; profile?: { displayName?: string | null; goal?: string } | null };
 type Exercise = { slug: string; name: string; equipment?: string };
+type LogSetValue = { reps: string; weight: string; completed: boolean };
 type PlanExercise = { id: string; targetSets: number; repMin: number; repMax: number; restSeconds: number; exercise: Exercise };
 type PlanDay = { id: string; weekday: number; title: string; exercises: PlanExercise[] };
 type Plan = { id: string; name: string; days: PlanDay[] };
@@ -126,7 +127,7 @@ export default function App() {
   const [stravaConnected, setStravaConnected] = useState(false);
   const [weightInput, setWeightInput] = useState("");
   const [selectedDay, setSelectedDay] = useState<PlanDay | null>(null);
-  const [logValues, setLogValues] = useState<Record<string, { reps: string; weight: string }>>({});
+  const [logValues, setLogValues] = useState<Record<string, LogSetValue[]>>({});
   const [notice, setNotice] = useState("");
 
   const loadDashboard = useCallback(async () => {
@@ -208,40 +209,116 @@ export default function App() {
 
   function openLogger(day: PlanDay) {
     setSelectedDay(day);
-    const next: Record<string, { reps: string; weight: string }> = {};
-    day.exercises.forEach((item) => { next[item.exercise.slug] = { reps: String(item.repMin), weight: item.exercise.equipment === "Bodyweight" ? "0" : "" }; });
+    setError("");
+    const next: Record<string, LogSetValue[]> = {};
+    day.exercises.forEach((item) => {
+      next[item.exercise.slug] = Array.from({ length: item.targetSets }, () => ({
+        reps: String(item.repMin),
+        weight: item.exercise.equipment === "Bodyweight" ? "0" : "",
+        completed: false,
+      }));
+    });
     setLogValues(next);
+  }
+
+  function updateLogSet(exerciseSlug: string, setIndex: number, patch: Partial<LogSetValue>) {
+    setLogValues((current) => ({
+      ...current,
+      [exerciseSlug]: (current[exerciseSlug] || []).map((set, index) =>
+        index === setIndex ? { ...set, ...patch } : set
+      ),
+    }));
+  }
+
+  function addLogSet(item: PlanExercise) {
+    setLogValues((current) => {
+      const existing = current[item.exercise.slug] || [];
+      if (existing.length >= 30) return current;
+      const last = existing[existing.length - 1];
+      return {
+        ...current,
+        [item.exercise.slug]: [
+          ...existing,
+          {
+            reps: last?.reps || String(item.repMin),
+            weight: last?.weight || (item.exercise.equipment === "Bodyweight" ? "0" : ""),
+            completed: false,
+          },
+        ],
+      };
+    });
   }
 
   async function saveWorkout(event: FormEvent) {
     event.preventDefault();
     if (!selectedDay || !currentPlan) return;
-    const exerciseLogs = selectedDay.exercises.map((item, index) => {
-      const value = logValues[item.exercise.slug];
-      const weightValue = Number(value?.weight);
-      const repsValue = Number(value?.reps);
-      return {
-        exerciseSlug: item.exercise.slug,
-        order: index,
-        sets: value?.weight !== "" && Number.isFinite(weightValue) && weightValue >= 0
-          ? [{ setNumber: 1, reps: repsValue, weightKg: weightValue, completed: true }]
-          : [],
-      };
-    });
-    if (!exerciseLogs.some((item) => item.sets.length)) {
-      setError("Enter the weight for at least one exercise before saving.");
+
+    const exerciseLogs = selectedDay.exercises.map((item, index) => ({
+      exerciseSlug: item.exercise.slug,
+      order: index,
+      sets: (logValues[item.exercise.slug] || []).map((set, setIndex) => {
+        const repsText = set.reps.trim();
+        const weightText = set.weight.trim();
+        const repsValue = repsText ? Number(repsText) : null;
+        const weightValue = weightText ? Number(weightText) : item.exercise.equipment === "Bodyweight" ? 0 : null;
+        return {
+          setNumber: setIndex + 1,
+          reps: repsValue,
+          weightKg: weightValue,
+          completed: set.completed,
+        };
+      }),
+    }));
+
+    const completedSets = exerciseLogs.flatMap((exercise) => exercise.sets).filter((set) => set.completed);
+    if (completedSets.length === 0) {
+      setError("Mark at least one completed set before saving this session.");
       return;
     }
-    setBusy(true); setError("");
+
+    for (const exercise of selectedDay.exercises) {
+      const rows = logValues[exercise.exercise.slug] || [];
+      const guidance = getExerciseLogGuidance(exercise.exercise);
+      for (let index = 0; index < rows.length; index += 1) {
+        const set = rows[index];
+        if (!set.completed) continue;
+        const reps = Number(set.reps);
+        if (!Number.isInteger(reps) || reps < 1 || reps > 3600) {
+          setError(`Enter valid ${guidance.repsLabel.toLowerCase()} for set ${index + 1} of ${exercise.exercise.name}.`);
+          return;
+        }
+        if (exercise.exercise.equipment !== "Bodyweight") {
+          const weight = Number(set.weight);
+          if (set.weight.trim() === "" || !Number.isFinite(weight) || weight < 0 || weight > 1000) {
+            setError(`Enter the load in kilograms for set ${index + 1} of ${exercise.exercise.name}.`);
+            return;
+          }
+        }
+      }
+    }
+
+    setBusy(true);
+    setError("");
     try {
       const now = new Date().toISOString();
       await request("/api/v1/workout-sessions", {
         method: "POST",
-        body: JSON.stringify({ planId: currentPlan.id, title: selectedDay.title, startedAt: now, finishedAt: now, exercises: exerciseLogs }),
+        body: JSON.stringify({
+          planId: currentPlan.id,
+          title: selectedDay.title,
+          startedAt: now,
+          finishedAt: now,
+          exercises: exerciseLogs,
+        }),
       });
-      setSelectedDay(null); await loadDashboard(); setNotice("Workout saved to your account.");
-    } catch (cause) { setError(cause instanceof Error ? cause.message : "Unable to save workout."); }
-    finally { setBusy(false); }
+      setSelectedDay(null);
+      await loadDashboard();
+      setNotice("Session saved. Your completed sets are in your training history.");
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Unable to save session.");
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function addWater(amountMl: number) {
@@ -431,7 +508,92 @@ export default function App() {
         </div>
       </main>
 
-      {selectedDay && <div className="modal-backdrop" role="presentation" onClick={() => setSelectedDay(null)}><section className="log-modal" role="dialog" aria-modal="true" aria-label="Log workout" onClick={(e) => e.stopPropagation()}><div className="panel-heading"><div><p className="eyebrow">SESSION ENTRY</p><h3>{selectedDay.title}</h3><p className="muted">Record your reps and working weight for each exercise.</p></div><button className="icon-button" onClick={() => setSelectedDay(null)}>×</button></div><div className="load-guidance"><strong>How to enter weight</strong><span>Dumbbells: one dumbbell · Barbells: bar + plates · Machines: stack setting</span></div><form onSubmit={saveWorkout}><div className="log-list">{selectedDay.exercises.map((item) => { const guidance = getExerciseLogGuidance(item.exercise); return <div className="log-row" key={item.id}><div className="log-exercise"><strong>{item.exercise.name}</strong><small>{item.targetSets} sets · {item.repMin}–{item.repMax} {guidance.repsLabel.toLowerCase()}</small></div><label><span className="field-label">{guidance.repsLabel}</span><input type="number" min="1" max="3600" value={logValues[item.exercise.slug]?.reps || ""} onChange={(e) => setLogValues((old) => ({ ...old, [item.exercise.slug]: { ...old[item.exercise.slug], reps: e.target.value } }))} /></label><label><span className="field-label">{guidance.loadLabel}</span><input type="number" min="0" max="1000" step="0.5" placeholder="0" value={logValues[item.exercise.slug]?.weight || ""} onChange={(e) => setLogValues((old) => ({ ...old, [item.exercise.slug]: { ...old[item.exercise.slug], weight: e.target.value } }))} /><small className="field-hint">{guidance.loadHint}</small></label></div>; })}</div><div className="modal-actions"><button className="outline" type="button" onClick={() => setSelectedDay(null)}>Cancel</button><button className="primary" disabled={busy}>{busy ? "Saving…" : "Save session"}</button></div></form><p className="muted modal-note">This web form records one working set per exercise. Use the mobile workout screen to log every set separately.</p></section></div>}
+      {selectedDay && <div className="modal-backdrop" role="presentation" onClick={() => setSelectedDay(null)}><section className="log-modal multi-set-modal" role="dialog" aria-modal="true" aria-label="Log workout" onClick={(e) => e.stopPropagation()}>
+        <div className="panel-heading logger-heading">
+          <div>
+            <p className="eyebrow">WORKOUT SESSION</p>
+            <h3>{selectedDay.title}</h3>
+            <p className="muted">Log each working set as you complete it.</p>
+          </div>
+          <button className="icon-button" type="button" onClick={() => setSelectedDay(null)} aria-label="Close workout logger">×</button>
+        </div>
+        <div className="logger-progress">
+          <div><strong>{Object.values(logValues).flat().filter((set) => set.completed).length}</strong><span> sets completed</span></div>
+          <div><strong>{Object.values(logValues).flat().length}</strong><span> sets planned</span></div>
+        </div>
+        <div className="load-guidance">
+          <strong>Load entry</strong>
+          <span>Dumbbells: per hand · Barbells: bar + plates · Machines: stack value</span>
+        </div>
+        <form onSubmit={saveWorkout}>
+          <div className="log-list multi-set-list">
+            {selectedDay.exercises.map((item) => {
+              const guidance = getExerciseLogGuidance(item.exercise);
+              const sets = logValues[item.exercise.slug] || [];
+              const completeCount = sets.filter((set) => set.completed).length;
+              return <section className="log-exercise-card" key={item.id}>
+                <div className="log-exercise-heading">
+                  <div>
+                    <h4>{item.exercise.name}</h4>
+                    <p>{item.targetSets} target sets · {item.repMin}–{item.repMax} {guidance.repsLabel.toLowerCase()} · {item.restSeconds}s rest</p>
+                  </div>
+                  <span className="exercise-complete-count">{completeCount}/{sets.length}</span>
+                </div>
+                <div className="set-grid-header">
+                  <span>SET</span>
+                  <span>{guidance.repsLabel.toUpperCase()}</span>
+                  <span>{guidance.loadLabel}</span>
+                  <span>DONE</span>
+                </div>
+                {sets.map((set, setIndex) => <div className={set.completed ? "multi-set-row completed" : "multi-set-row"} key={setIndex}>
+                  <span className="set-number">{String(setIndex + 1).padStart(2, "0")}</span>
+                  <label className="set-input-wrap">
+                    <span className="sr-only">{item.exercise.name} set {setIndex + 1} {guidance.repsLabel}</span>
+                    <input
+                      type="number"
+                      min="1"
+                      max="3600"
+                      value={set.reps}
+                      onChange={(e) => updateLogSet(item.exercise.slug, setIndex, { reps: e.target.value })}
+                      aria-label={`${item.exercise.name}, set ${setIndex + 1}, ${guidance.repsLabel}`}
+                    />
+                  </label>
+                  <label className="set-input-wrap">
+                    <span className="sr-only">{item.exercise.name} set {setIndex + 1} {guidance.loadLabel}</span>
+                    <input
+                      type="number"
+                      min="0"
+                      max="1000"
+                      step="0.5"
+                      placeholder={item.exercise.equipment === "Bodyweight" ? "0" : "—"}
+                      value={set.weight}
+                      onChange={(e) => updateLogSet(item.exercise.slug, setIndex, { weight: e.target.value })}
+                      aria-label={`${item.exercise.name}, set ${setIndex + 1}, ${guidance.loadLabel}`}
+                    />
+                  </label>
+                  <button
+                    type="button"
+                    className={set.completed ? "set-complete active" : "set-complete"}
+                    onClick={() => updateLogSet(item.exercise.slug, setIndex, { completed: !set.completed })}
+                    aria-label={`${set.completed ? "Unmark" : "Mark"} set ${setIndex + 1} completed for ${item.exercise.name}`}
+                    aria-pressed={set.completed}
+                  >{set.completed ? "✓" : "Done"}</button>
+                </div>)}
+                <div className="exercise-card-footer">
+                  <span className="field-hint">{guidance.loadHint}</span>
+                  <button type="button" className="add-set-button" disabled={sets.length >= 30} onClick={() => addLogSet(item)}>+ Add set</button>
+                </div>
+              </section>;
+            })}
+          </div>
+          {error && <p className="error logger-error" role="alert">{error}</p>}
+          <div className="modal-actions logger-actions">
+            <button className="outline" type="button" onClick={() => setSelectedDay(null)}>Cancel</button>
+            <button className="primary" disabled={busy}>{busy ? "Saving session…" : "Save session"}</button>
+          </div>
+        </form>
+        <p className="muted modal-note">Completed sets are saved to your training history. Unchecked sets remain recorded as incomplete.</p>
+      </section></div>}
     </div>
   );
 }
