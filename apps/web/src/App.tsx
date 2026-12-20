@@ -1,9 +1,14 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
-
-const API_URL = (import.meta.env.VITE_API_URL || "http://localhost:4000").replace(/\/$/, "");
-const ACCESS_KEY = "obsidian.web.access";
-const REFRESH_KEY = "obsidian.web.refresh";
+import {
+  ACCESS_KEY,
+  API_URL,
+  REFRESH_KEY,
+  clearTokens,
+  request,
+  saveTokens,
+  setAuthExpiredHandler,
+} from "./lib/api";
 
 type User = { id: string; email: string; profile?: { displayName?: string | null; goal?: string } | null };
 type Exercise = { slug: string; name: string; equipment?: string };
@@ -19,42 +24,6 @@ type WeightEntry = { id: string; weightKg: number; measuredAt: string };
 type WaterData = { totalMl: number; data: { id: string; amountMl: number; loggedAt: string }[] };
 type StravaActivity = { id: string; name: string; sportType?: string | null; startDate: string; distanceMeters: number; movingTimeSeconds: number; totalElevationGainM?: number | null };
 
-async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
-  const headers = new Headers(init.headers);
-  if (init.body && !headers.has("Content-Type")) headers.set("Content-Type", "application/json");
-  let access = sessionStorage.getItem(ACCESS_KEY);
-  if (access) headers.set("Authorization", "Bearer " + access);
-  let response = await fetch(API_URL + path, { ...init, headers });
-  if (response.status === 401) {
-    const refresh = sessionStorage.getItem(REFRESH_KEY);
-    if (refresh) {
-      const renewed = await fetch(API_URL + "/api/v1/auth/refresh", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ refreshToken: refresh }),
-      });
-      if (renewed.ok) {
-        const tokens = await renewed.json();
-        sessionStorage.setItem(ACCESS_KEY, tokens.accessToken);
-        sessionStorage.setItem(REFRESH_KEY, tokens.refreshToken);
-        headers.set("Authorization", "Bearer " + tokens.accessToken);
-        response = await fetch(API_URL + path, { ...init, headers });
-      } else {
-        sessionStorage.removeItem(ACCESS_KEY);
-        sessionStorage.removeItem(REFRESH_KEY);
-      }
-    }
-  }
-  if (response.status === 204) return undefined as T;
-  const payload = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(payload.error || "The request could not be completed.");
-  return payload as T;
-}
-
-function saveTokens(payload: { accessToken: string; refreshToken: string }) {
-  sessionStorage.setItem(ACCESS_KEY, payload.accessToken);
-  sessionStorage.setItem(REFRESH_KEY, payload.refreshToken);
-}
 function dateLabel(value: string) {
   return new Date(value).toLocaleDateString(undefined, { month: "short", day: "numeric" });
 }
@@ -155,11 +124,22 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    setAuthExpiredHandler(() => {
+      setUser(null);
+      setPlans([]);
+      setSessions([]);
+      setAnalytics(null);
+      setSelectedDay(null);
+    });
+    return () => setAuthExpiredHandler(null);
+  }, []);
+
+  useEffect(() => {
     const token = sessionStorage.getItem(ACCESS_KEY);
     if (!token) { setChecking(false); return; }
     request<{ user: User }>("/api/v1/auth/me")
       .then((result) => setUser(result.user))
-      .catch(() => { sessionStorage.removeItem(ACCESS_KEY); sessionStorage.removeItem(REFRESH_KEY); })
+      .catch(() => { clearTokens(); })
       .finally(() => setChecking(false));
   }, []);
 
@@ -194,8 +174,8 @@ export default function App() {
     if (refreshToken) {
       try { await fetch(API_URL + "/api/v1/auth/logout", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ refreshToken }) }); } catch { /* local logout still proceeds */ }
     }
-    sessionStorage.removeItem(ACCESS_KEY); sessionStorage.removeItem(REFRESH_KEY);
-    setUser(null); setPlans([]); setSessions([]); setAnalytics(null);
+    clearTokens();
+    setUser(null); setPlans([]); setSessions([]); setAnalytics(null); setSelectedDay(null);
   }
 
   async function createTemplate() {
@@ -398,12 +378,12 @@ export default function App() {
       <aside className="sidebar">
         <div className="brand"><span className="brand-mark">O</span><span>OBSIDIAN</span></div>
         <p className="side-label">WORKSPACE</p>
-        <nav>{navItems.map((item, index) => <button key={item} className={tab === item ? "nav-item active" : "nav-item"} onClick={() => setTab(item)}><span className="nav-icon">{["◫", "▦", "↗", "◉", "⌁"][index]}</span>{item}</button>)}</nav>
+        <nav>{navItems.map((item, index) => <button key={item} className={tab === item ? "nav-item active" : "nav-item"} onClick={() => setTab(item)}><span className="nav-icon">{["◫", "▦", "↗", "◉", "⌁"][index]}</span><span className="nav-label">{item}</span></button>)}</nav>
         <div className="sidebar-bottom"><div className="profile-mini"><span className="avatar">{(user.profile?.displayName || user.email).slice(0, 1).toUpperCase()}</span><div><strong>{user.profile?.displayName || "Athlete"}</strong><small>{shortGoal(user.profile?.goal)}</small></div></div><button className="signout" onClick={logout}>Sign out ↗</button></div>
       </aside>
 
       <main className="main-content">
-        <header className="topbar"><div><p className="eyebrow">TRAINING OVERVIEW</p><h1>{tab}</h1></div><div className="top-actions"><span className="sync-label"><span className="status-dot" /> Account connected</span><button className="icon-button" onClick={() => void loadDashboard()} aria-label="Refresh data">↻</button></div></header>
+        <header className="topbar"><div><p className="eyebrow">TRAINING OVERVIEW</p><h1>{tab}</h1></div><div className="top-actions"><span className="sync-label"><span className="status-dot" /> Account connected</span><button className="icon-button" onClick={() => void loadDashboard()} aria-label="Refresh data">↻</button><button type="button" className="mobile-signout" onClick={() => void logout()} aria-label="Sign out">Sign out ↗</button></div></header>
         <div className="content-wrap">
           {(error || notice) && <div className={error ? "alert error-alert" : "alert notice-alert"}>{error || notice}<button onClick={() => { setError(""); setNotice(""); }}>×</button></div>}
 
