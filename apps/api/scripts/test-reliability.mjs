@@ -16,6 +16,7 @@ const seededCatalogue = [
   { slug: "seated-row", name: "Seated Cable Row", primaryMuscles: ["Mid back"], secondaryMuscles: ["Lats", "Biceps"], equipment: "Cable" },
   { slug: "calf-raise", name: "Standing Calf Raise", primaryMuscles: ["Calves"], secondaryMuscles: [], equipment: "Machine" },
 ];
+const productionWebOrigin = "https://obsidian-n4pzs1aii-hardik-ogs-projects.vercel.app";
 
 async function startTestServer(app) {
   const server = app.listen(0, "127.0.0.1");
@@ -33,6 +34,8 @@ describe("OBSIDIAN API reliability", () => {
   let shouldFailExercises = false;
 
   before(async () => {
+    const originalCorsOrigin = process.env.CORS_ORIGIN;
+    process.env.CORS_ORIGIN = `http://localhost:5173, ${productionWebOrigin}/,  `;
     const app = createApp({
       listExercises: async () => {
         if (shouldFailExercises) {
@@ -41,6 +44,8 @@ describe("OBSIDIAN API reliability", () => {
         return seededCatalogue;
       },
     });
+    if (originalCorsOrigin === undefined) delete process.env.CORS_ORIGIN;
+    else process.env.CORS_ORIGIN = originalCorsOrigin;
     assert.equal(app.get("trust proxy"), 1);
     ({ server, baseUrl } = await startTestServer(app));
   });
@@ -66,6 +71,39 @@ describe("OBSIDIAN API reliability", () => {
     assert.ok(slugs.includes("lat-pulldown"));
     assert.ok(slugs.includes("plank"));
     assert.ok(slugs.includes("rdl"));
+  });
+
+  it("allows the production web origin on login and registration preflight requests", async () => {
+    for (const path of ["/api/v1/auth/login", "/api/v1/auth/register"]) {
+      const response = await fetch(`${baseUrl}${path}`, {
+        method: "OPTIONS",
+        headers: {
+          Origin: productionWebOrigin,
+          "Access-Control-Request-Method": "POST",
+          "Access-Control-Request-Headers": "authorization,content-type",
+        },
+      });
+      assert.equal(response.status, 204);
+      assert.equal(response.headers.get("access-control-allow-origin"), productionWebOrigin);
+      assert.match(response.headers.get("access-control-allow-methods") ?? "", /POST/i);
+      const allowedHeaders = (response.headers.get("access-control-allow-headers") ?? "")
+        .toLowerCase().split(",").map((header) => header.trim());
+      assert.ok(allowedHeaders.includes("authorization"));
+      assert.ok(allowedHeaders.includes("content-type"));
+    }
+  });
+
+  it("does not grant CORS access to an unknown origin", async () => {
+    const response = await fetch(`${baseUrl}/api/v1/auth/login`, {
+      method: "OPTIONS",
+      headers: {
+        Origin: "https://unknown.example",
+        "Access-Control-Request-Method": "POST",
+        "Access-Control-Request-Headers": "content-type",
+      },
+    });
+    assert.equal(response.status, 204);
+    assert.equal(response.headers.get("access-control-allow-origin"), null);
   });
 
   it("returns centralized 500 JSON without leaking internal error details or stack traces", async () => {

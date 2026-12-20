@@ -55,6 +55,8 @@ jobs:
         run: pnpm --filter @obsidian/mobile test
       - name: Build API
         run: pnpm --filter @obsidian/api build
+      - name: Test API reliability and CORS
+        run: pnpm --filter @obsidian/api exec node --test scripts/test-reliability.mjs
       - name: Test Strava API integration
         run: pnpm --filter @obsidian/api test:strava
       - name: Test OBSIDIAN web Strava experience
