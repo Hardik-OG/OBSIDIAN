@@ -17,6 +17,7 @@ const seededCatalogue = [
   { slug: "calf-raise", name: "Standing Calf Raise", primaryMuscles: ["Calves"], secondaryMuscles: [], equipment: "Machine" },
 ];
 const productionWebOrigin = "https://obsidian-n4pzs1aii-hardik-ogs-projects.vercel.app";
+const retainedWebOrigin = "https://previous-web.example";
 
 async function startTestServer(app) {
   const server = app.listen(0, "127.0.0.1");
@@ -35,7 +36,9 @@ describe("OBSIDIAN API reliability", () => {
 
   before(async () => {
     const originalCorsOrigin = process.env.CORS_ORIGIN;
-    process.env.CORS_ORIGIN = `http://localhost:5173, ${productionWebOrigin}/,  `;
+    const originalAdditionalCorsOrigin = process.env.CORS_ORIGIN_ADDITIONAL;
+    process.env.CORS_ORIGIN = `http://localhost:5173/, ${retainedWebOrigin}/,  `;
+    process.env.CORS_ORIGIN_ADDITIONAL = `${productionWebOrigin}/,  `;
     const app = createApp({
       listExercises: async () => {
         if (shouldFailExercises) {
@@ -46,6 +49,8 @@ describe("OBSIDIAN API reliability", () => {
     });
     if (originalCorsOrigin === undefined) delete process.env.CORS_ORIGIN;
     else process.env.CORS_ORIGIN = originalCorsOrigin;
+    if (originalAdditionalCorsOrigin === undefined) delete process.env.CORS_ORIGIN_ADDITIONAL;
+    else process.env.CORS_ORIGIN_ADDITIONAL = originalAdditionalCorsOrigin;
     assert.equal(app.get("trust proxy"), 1);
     ({ server, baseUrl } = await startTestServer(app));
   });
@@ -91,6 +96,16 @@ describe("OBSIDIAN API reliability", () => {
       assert.ok(allowedHeaders.includes("authorization"));
       assert.ok(allowedHeaders.includes("content-type"));
     }
+
+    const retained = await fetch(`${baseUrl}/api/v1/auth/register`, {
+      method: "OPTIONS",
+      headers: {
+        Origin: retainedWebOrigin,
+        "Access-Control-Request-Method": "POST",
+        "Access-Control-Request-Headers": "content-type",
+      },
+    });
+    assert.equal(retained.headers.get("access-control-allow-origin"), retainedWebOrigin);
   });
 
   it("does not grant CORS access to an unknown origin", async () => {
