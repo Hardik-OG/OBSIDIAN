@@ -31,7 +31,23 @@ OBSIDIAN is a cross-platform fitness companion for Android and iOS.
 
 ## Current status
 
-This repository is being initialized. The feature list and architecture above describe the intended product scope; they do not imply that all modules or integrations are implemented or production-tested yet.
+Latest verified commit: `a0e946584a67a647f726c376b4bd4d252f215807` (20 Dec 2026).
+
+- GitHub CI: passed. Workspace typecheck, Prisma schema sync, API build, and authenticated API smoke tests all succeeded.
+- Android preview: passed. Expo prebuild and Gradle `assembleDebug` completed, and the debug APK artifact was uploaded.
+- APK artifact: [obsidian-android-debug-apk](https://github.com/Hardik-OG/OBSIDIAN/actions/runs/50575788263) (GitHub Actions artifact, retained for 14 days).
+
+This is a successful **development preview build**, not a production release. A debug APK is not Play Store-ready and does not prove all integrations work with live provider credentials.
+
+### Remaining release blockers
+
+- Configure production API URL and OAuth credentials in GitHub Actions / deployment secrets.
+- Deploy and secure the production API and PostgreSQL database.
+- Complete Android and iOS real-device acceptance testing.
+- Complete native Strava share receiving (Android share intent and iOS Share Extension).
+- Finish offline-first synchronization and reliable background reminders/timers.
+- Complete account deletion, privacy/data export, monitoring, and security review.
+- Create signed Android release and iOS distribution builds, then complete store review where applicable.
 
 ## Security requirements
 
