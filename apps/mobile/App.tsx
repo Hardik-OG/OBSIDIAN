@@ -2,13 +2,14 @@ import React, { useEffect, useMemo, useState } from "react";
 import AuthScreen from "./src/screens/AuthScreen";
 import PlanBuilderScreen from "./src/screens/PlanBuilderScreen";
 import ProfileOnboardingScreen from "./src/screens/ProfileOnboardingScreen";
+import StravaScreen from "./src/screens/StravaScreen";
 import { ApiError, type AuthUser, apiRequest, restoreSession, signOut } from "./src/lib/api";
 import {
   SafeAreaView, ScrollView, StatusBar, StyleSheet, Text, TextInput, TouchableOpacity,
   View,
 } from "react-native";
 
-type Tab = "Today" | "Plan" | "Progress" | "Profile";
+type Tab = "Today" | "Plan" | "Run" | "Progress" | "Profile";
 type Exercise = { id: string; name: string; focus: string; sets: number; reps: string; rest: number; };
 type SavedPlan = {
   id: string;
@@ -330,10 +331,10 @@ export default function App() {
   return <SafeAreaView style={styles.safe}>
     <StatusBar barStyle="light-content" backgroundColor={palette.bg} />
     <View style={styles.header}><Brand /><TouchableOpacity onPress={() => setTab("Profile")} style={styles.avatar}><Text style={styles.avatarText}>{(user.profile?.displayName || user.email).slice(0, 1).toUpperCase()}</Text></TouchableOpacity></View>
-    {workoutOpen ? renderWorkout() : tab === "Today" ? renderToday() : tab === "Plan" ? renderPlan() : tab === "Progress" ? renderProgress() : renderProfile()}
-    {!workoutOpen && <View style={styles.nav}>{(["Today", "Plan", "Progress", "Profile"] as Tab[]).map((item) =>
+    {workoutOpen ? renderWorkout() : tab === "Today" ? renderToday() : tab === "Plan" ? renderPlan() : tab === "Run" ? <StravaScreen /> : tab === "Progress" ? renderProgress() : renderProfile()}
+    {!workoutOpen && <View style={styles.nav}>{(["Today", "Plan", "Run", "Progress", "Profile"] as Tab[]).map((item) =>
       <TouchableOpacity key={item} onPress={() => setTab(item)} style={styles.navItem}>
-        <Text style={[styles.navIcon, tab === item && styles.goldText]}>{item === "Today" ? "⌂" : item === "Plan" ? "▤" : item === "Progress" ? "↗" : "◉"}</Text>
+        <Text style={[styles.navIcon, tab === item && styles.goldText]}>{item === "Today" ? "⌂" : item === "Plan" ? "▤" : item === "Run" ? "↗" : item === "Progress" ? "◉" : "●"}</Text>
         <Text style={[styles.navLabel, tab === item && styles.goldText]}>{item.toUpperCase()}</Text>
       </TouchableOpacity>
     )}</View>}
