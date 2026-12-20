@@ -185,12 +185,13 @@ model AuthSession {
 model StravaConnection {
   id                    String   @id @default(cuid())
   userId                String   @unique
-  athleteId             String
+  athleteId             String   @unique
   athleteUsername       String?
   accessTokenEncrypted  String
   refreshTokenEncrypted String
   expiresAt             DateTime
   scope                 String
+  requiresReconnect     Boolean  @default(false)
   connectedAt           DateTime @default(now())
   updatedAt             DateTime @updatedAt
   user                  User     @relation(fields: [userId], references: [id], onDelete: Cascade)

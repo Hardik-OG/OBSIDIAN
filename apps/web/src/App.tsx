@@ -9,6 +9,7 @@ import {
   saveTokens,
   setAuthExpiredHandler,
 } from "./lib/api";
+import StravaPanel from "./components/StravaPanel";
 
 type User = { id: string; email: string; profile?: { displayName?: string | null; goal?: string } | null };
 type Exercise = { slug: string; name: string; equipment?: string };
@@ -22,14 +23,8 @@ type Session = { id: string; title: string; startedAt: string; finishedAt?: stri
 type Summary = { sessionsLast7Days: number; latestWeightKg: number | null; waterMlLast7Days: number };
 type WeightEntry = { id: string; weightKg: number; measuredAt: string };
 type WaterData = { totalMl: number; data: { id: string; amountMl: number; loggedAt: string }[] };
-type StravaActivity = { id: string; name: string; sportType?: string | null; startDate: string; distanceMeters: number; movingTimeSeconds: number; totalElevationGainM?: number | null };
-
 function dateLabel(value: string) {
   return new Date(value).toLocaleDateString(undefined, { month: "short", day: "numeric" });
-}
-function formatDuration(seconds: number) {
-  const minutes = Math.round(seconds / 60);
-  return minutes + " min";
 }
 function shortGoal(goal?: string) {
   const values: Record<string, string> = { HYPERTROPHY: "Muscle building", STRENGTH: "Strength", FAT_LOSS: "Fat loss", GENERAL_FITNESS: "General fitness" };
@@ -92,12 +87,12 @@ export default function App() {
   const [summary, setSummary] = useState<Summary | null>(null);
   const [weights, setWeights] = useState<WeightEntry[]>([]);
   const [water, setWater] = useState<WaterData>({ totalMl: 0, data: [] });
-  const [activities, setActivities] = useState<StravaActivity[]>([]);
-  const [stravaConnected, setStravaConnected] = useState(false);
+  const [stravaCallbackStatus, setStravaCallbackStatus] = useState<string | null>(null);
   const [weightInput, setWeightInput] = useState("");
   const [selectedDay, setSelectedDay] = useState<PlanDay | null>(null);
   const [logValues, setLogValues] = useState<Record<string, LogSetValue[]>>({});
   const [notice, setNotice] = useState("");
+  const clearStravaCallbackStatus = useCallback(() => setStravaCallbackStatus(null), []);
 
   const loadDashboard = useCallback(async () => {
     setError("");
@@ -108,8 +103,6 @@ export default function App() {
       request<Summary>("/api/v1/metrics/summary"),
       request<{ data: WeightEntry[] }>("/api/v1/metrics/body-weight"),
       request<WaterData>("/api/v1/metrics/hydration/today"),
-      request<{ connected: boolean }>("/api/v1/strava/status"),
-      request<{ data: StravaActivity[] }>("/api/v1/strava/activities"),
     ]);
     if (results[0].status === "fulfilled") setPlans(results[0].value.data);
     if (results[1].status === "fulfilled") setSessions(results[1].value.data);
@@ -117,8 +110,6 @@ export default function App() {
     if (results[3].status === "fulfilled") setSummary(results[3].value);
     if (results[4].status === "fulfilled") setWeights(results[4].value.data);
     if (results[5].status === "fulfilled") setWater(results[5].value);
-    if (results[6].status === "fulfilled") setStravaConnected(results[6].value.connected);
-    if (results[7].status === "fulfilled") setActivities(results[7].value.data);
     const failed = results.filter((result) => result.status === "rejected");
     if (failed.length === results.length) setError("Unable to reach the OBSIDIAN API. Check the API URL and server status.");
   }, []);
@@ -132,6 +123,16 @@ export default function App() {
       setSelectedDay(null);
     });
     return () => setAuthExpiredHandler(null);
+  }, []);
+
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    const callbackStatus = url.searchParams.get("strava");
+    if (!callbackStatus) return;
+    setTab("Running");
+    setStravaCallbackStatus(callbackStatus);
+    url.searchParams.delete("strava");
+    window.history.replaceState(window.history.state, "", `${url.pathname}${url.search}${url.hash}`);
   }, []);
 
   useEffect(() => {
@@ -319,23 +320,6 @@ export default function App() {
     } catch (cause) { setError(cause instanceof Error ? cause.message : "Unable to save weight."); }
   }
 
-  async function connectStrava() {
-    try {
-      const result = await request<{ authorizationUrl: string }>("/api/v1/strava/connect-url");
-      window.location.assign(result.authorizationUrl);
-    } catch (cause) { setError(cause instanceof Error ? cause.message : "Strava is not configured yet."); }
-  }
-
-  async function syncStrava() {
-    setBusy(true);
-    try {
-      await request("/api/v1/strava/sync", { method: "POST", body: JSON.stringify({}) });
-      const result = await request<{ data: StravaActivity[] }>("/api/v1/strava/activities");
-      setActivities(result.data); setNotice("Strava activities synced.");
-    } catch (cause) { setError(cause instanceof Error ? cause.message : "Unable to sync Strava."); }
-    finally { setBusy(false); }
-  }
-
   if (checking) return <div className="boot"><span className="brand-mark">O</span><p>Loading OBSIDIAN…</p></div>;
 
   if (!user) return (
@@ -482,7 +466,10 @@ export default function App() {
           {tab === "Body & hydration" && <div className="body-grid"><section className="panel"><p className="eyebrow">BODY WEIGHT</p><h3>Your recorded weigh-ins.</h3><form className="inline-form" onSubmit={addWeight}><label>Weight (kg)<input type="number" min="20" max="400" step="0.1" value={weightInput} onChange={(e) => setWeightInput(e.target.value)} placeholder="e.g. 80.0" required /></label><button className="primary">Save entry ↗</button></form><div className="record-list">{weights.slice(0,12).map((entry) => <div className="record-row" key={entry.id}><span>{dateLabel(entry.measuredAt)}</span><strong>{entry.weightKg} kg</strong></div>)}</div>{!weights.length && <p className="muted empty-inline">Your body-weight history will appear here.</p>}</section>
             <section className="panel hydration-panel"><p className="eyebrow">HYDRATION</p><h3>Water intake today.</h3><div className="water-total"><strong>{(water.totalMl / 1000).toFixed(2)}</strong><span>litres logged today</span></div><div className="water-meter"><span style={{ width: Math.min(100, water.totalMl / 3000 * 100) + "%" }} /></div><p className="muted">The bar uses 3.0 L as a reference point.</p><div className="water-actions"><button className="outline" onClick={() => void addWater(250)}>+ 250 ml</button><button className="outline" onClick={() => void addWater(500)}>+ 500 ml</button><button className="outline" onClick={() => void addWater(750)}>+ 750 ml</button></div><div className="record-list">{water.data.slice(-6).reverse().map((entry) => <div className="record-row" key={entry.id}><span>{new Date(entry.loggedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</span><strong>{entry.amountMl} ml</strong></div>)}</div></section></div>}
 
-          {tab === "Running" && <section className="panel running-panel"><div><p className="eyebrow">RUNNING · STRAVA</p><h3>Your imported running activity.</h3><p className="muted">Connect Strava to import your runs into OBSIDIAN. Only activity covered by your authorization is accessed.</p></div><div className="strava-controls"><span className={stravaConnected ? "connected-pill" : "rest-pill"}>{stravaConnected ? "Connected" : "Not connected"}</span>{stravaConnected ? <button className="primary" onClick={syncStrava} disabled={busy}>Sync activities ↻</button> : <button className="primary" onClick={connectStrava}>Connect Strava ↗</button>}</div>{activities.length ? <div className="activity-cards">{activities.map((activity) => <article className="run-card" key={activity.id}><p className="eyebrow">{activity.sportType || "RUN"} · {dateLabel(activity.startDate)}</p><h3>{activity.name}</h3><div className="run-stats"><span><b>{(activity.distanceMeters / 1000).toFixed(2)}</b><small>km</small></span><span><b>{formatDuration(activity.movingTimeSeconds)}</b><small>moving</small></span><span><b>{Math.round(activity.totalElevationGainM || 0)}</b><small>m climb</small></span></div></article>)}</div> : <p className="muted empty-inline">No imported activities yet. Connect Strava and sync to see your runs here.</p>}</section>}
+          {tab === "Running" && <StravaPanel
+            callbackStatus={stravaCallbackStatus}
+            onCallbackHandled={clearStravaCallbackStatus}
+          />}
 
           <footer className="footer-note">OBSIDIAN · TRAINING HISTORY</footer>
         </div>

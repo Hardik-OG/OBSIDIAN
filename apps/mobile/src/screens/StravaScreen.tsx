@@ -7,7 +7,7 @@ import { ApiError, apiRequest } from "../lib/api";
 
 const colors = { bg: "#090A0B", panel: "#17191C", panel2: "#202328", line: "#30343A", gold: "#BFA477", ivory: "#F2F0EA", muted: "#96999F" };
 
-type Connection = { athleteId: string; athleteUsername?: string | null; connectedAt: string; scope: string; expiresAt: string };
+type Connection = { athleteId: string; athleteUsername?: string | null; connectedAt: string; scope: string; expiresAt: string; requiresReconnect?: boolean };
 type Activity = {
   id: string;
   stravaActivityId: string;
@@ -129,12 +129,12 @@ export default function StravaScreen({ refreshSignal = 0 }: Props) {
             <View style={styles.connectionMark}><Text style={styles.stravaMark}>S</Text></View>
             <View style={styles.connectionInfo}>
               <Text style={styles.connectionTitle}>Strava</Text>
-              <Text style={styles.muted}>{connected ? `Connected${connection?.athleteUsername ? ` · @${connection.athleteUsername}` : ""}` : "Not connected"}</Text>
+              <Text style={styles.muted}>{connected ? connection?.requiresReconnect ? "Reconnect required" : `Connected${connection?.athleteUsername ? ` · @${connection.athleteUsername}` : ""}` : "Not connected"}</Text>
             </View>
             <View style={[styles.indicator, connected && styles.indicatorOn]} />
           </View>
-          <TouchableOpacity disabled={busy !== null} onPress={() => { void (connected ? sync() : connect()); }} style={styles.primaryButton}>
-            {busy === "connect" || busy === "sync" ? <ActivityIndicator color={colors.bg} /> : <Text style={styles.primaryButtonText}>{connected ? "SYNC STRAVA ACTIVITIES" : "CONNECT STRAVA"}</Text>}
+          <TouchableOpacity disabled={busy !== null} onPress={() => { void (connected && !connection?.requiresReconnect ? sync() : connect()); }} style={styles.primaryButton}>
+            {busy === "connect" || busy === "sync" ? <ActivityIndicator color={colors.bg} /> : <Text style={styles.primaryButtonText}>{connected ? connection?.requiresReconnect ? "RECONNECT STRAVA" : "SYNC STRAVA ACTIVITIES" : "CONNECT STRAVA"}</Text>}
           </TouchableOpacity>
           {connected ? <Text style={styles.footnote}>Activity read access is authorized. Your Strava password is never shared with OBSIDIAN.</Text> : <Text style={styles.footnote}>Connect using Strava's official authorization page. Private activity details require activity read permission.</Text>}
         </View>
