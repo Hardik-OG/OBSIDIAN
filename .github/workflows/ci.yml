@@ -51,6 +51,8 @@ jobs:
         run: pnpm --filter @obsidian/api db:seed
       - name: Typecheck all workspace packages
         run: pnpm typecheck
+      - name: Test mobile workout plan logic
+        run: pnpm --filter @obsidian/mobile test
       - name: Build API
         run: pnpm --filter @obsidian/api build
       - name: Build OBSIDIAN web client

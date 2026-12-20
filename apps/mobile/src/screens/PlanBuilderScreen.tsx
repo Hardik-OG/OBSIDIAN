@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   ActivityIndicator, SafeAreaView, ScrollView, StatusBar, StyleSheet,
   Text, TextInput, TouchableOpacity, View,
@@ -7,20 +7,8 @@ import { ApiError, apiRequest } from "../lib/api";
 
 const colors = { bg: "#090A0B", panel: "#17191C", panel2: "#202328", line: "#30343A", gold: "#BFA477", ivory: "#F2F0EA", muted: "#96999F" };
 const weekdays = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
-const catalogue = [
-  { slug: "bench-press", name: "Barbell Bench Press", muscles: "Chest · Triceps" },
-  { slug: "incline-db-press", name: "Incline Dumbbell Press", muscles: "Upper chest · Shoulders" },
-  { slug: "overhead-press", name: "Overhead Press", muscles: "Shoulders · Triceps" },
-  { slug: "lat-pulldown", name: "Lat Pulldown", muscles: "Lats · Biceps" },
-  { slug: "seated-row", name: "Seated Cable Row", muscles: "Mid back" },
-  { slug: "face-pull", name: "Face Pull", muscles: "Rear delts" },
-  { slug: "db-curl", name: "Dumbbell Curl", muscles: "Biceps" },
-  { slug: "squat", name: "Barbell Back Squat", muscles: "Quads · Glutes" },
-  { slug: "rdl", name: "Romanian Deadlift", muscles: "Hamstrings · Glutes" },
-  { slug: "leg-press", name: "Leg Press", muscles: "Quads" },
-  { slug: "calf-raise", name: "Standing Calf Raise", muscles: "Calves" },
-  { slug: "plank", name: "Plank", muscles: "Core" },
-];
+
+type CatalogueExercise = { id: string; name: string; muscles: string[]; equipment: string | null };
 
 type DraftDay = {
   weekday: number;
@@ -41,8 +29,28 @@ export default function PlanBuilderScreen({ onCancel, onSaved }: Props) {
   const [repMin, setRepMin] = useState("8");
   const [repMax, setRepMax] = useState("12");
   const [restSeconds, setRestSeconds] = useState("90");
+  const [catalogue, setCatalogue] = useState<CatalogueExercise[]>([]);
+  const [catalogueLoading, setCatalogueLoading] = useState(true);
+  const [catalogueError, setCatalogueError] = useState("");
 
   const remainingDays = useMemo(() => weekdays.map((label, index) => ({ label, index })).filter((day) => !days.some((item) => item.weekday === day.index)), [days]);
+
+  const loadCatalogue = useCallback(async () => {
+    setCatalogueLoading(true);
+    setCatalogueError("");
+    try {
+      const result = await apiRequest<{ data: CatalogueExercise[] }>("/api/v1/exercises");
+      setCatalogue(result.data);
+    } catch (cause) {
+      setCatalogueError(cause instanceof ApiError ? cause.message : "Could not load the exercise library. Check the API connection.");
+    } finally {
+      setCatalogueLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadCatalogue();
+  }, [loadCatalogue]);
 
   const toggleExercise = (slug: string) => {
     setSelected((current) => current.includes(slug) ? current.filter((item) => item !== slug) : [...current, slug]);
@@ -134,13 +142,16 @@ export default function PlanBuilderScreen({ onCancel, onSaved }: Props) {
 
         <View style={styles.panel}>
           <Text style={styles.label}>EXERCISE LIBRARY · {selected.length} SELECTED</Text>
-          {catalogue.map((exercise) => <TouchableOpacity key={exercise.slug} onPress={() => toggleExercise(exercise.slug)} style={styles.exerciseRow}>
+          {catalogueLoading ? <View style={styles.catalogueState}><ActivityIndicator color={colors.gold} /><Text style={styles.muted}>Loading exercises…</Text></View> : null}
+          {catalogueError ? <View style={styles.catalogueState}><Text style={styles.error}>{catalogueError}</Text><TouchableOpacity accessibilityRole="button" onPress={() => { void loadCatalogue(); }}><Text style={styles.retry}>RETRY</Text></TouchableOpacity></View> : null}
+          {!catalogueLoading && !catalogueError && !catalogue.length ? <Text style={styles.muted}>No exercises are currently available.</Text> : null}
+          {catalogue.map((exercise) => <TouchableOpacity key={exercise.id} onPress={() => toggleExercise(exercise.id)} style={styles.exerciseRow}>
             <View style={styles.exerciseInfo}>
               <Text style={styles.exerciseName}>{exercise.name}</Text>
-              <Text style={styles.muted}>{exercise.muscles}</Text>
+              <Text style={styles.muted}>{exercise.muscles.join(" · ") || exercise.equipment || "Exercise"}</Text>
             </View>
-            <View style={[styles.checkbox, selected.includes(exercise.slug) && styles.checkboxActive]}>
-              <Text style={styles.checkText}>{selected.includes(exercise.slug) ? "✓" : ""}</Text>
+            <View style={[styles.checkbox, selected.includes(exercise.id) && styles.checkboxActive]}>
+              <Text style={styles.checkText}>{selected.includes(exercise.id) ? "✓" : ""}</Text>
             </View>
           </TouchableOpacity>)}
           <TouchableOpacity onPress={addDay} style={styles.secondaryButton}><Text style={styles.secondaryText}>ADD DAY TO PLAN  +</Text></TouchableOpacity>
@@ -183,6 +194,8 @@ const styles = StyleSheet.create({
   targetLabel: { color: colors.muted, fontSize: 8, letterSpacing: 0.7 },
   targetInput: { color: colors.ivory, textAlign: "center", backgroundColor: colors.panel2, borderColor: colors.line, borderWidth: 1, borderRadius: 7, minHeight: 40, paddingHorizontal: 3 },
   exerciseRow: { flexDirection: "row", alignItems: "center", paddingVertical: 10, borderBottomColor: "#292C30", borderBottomWidth: 1, gap: 12 },
+  catalogueState: { flexDirection: "row", alignItems: "center", gap: 10, minHeight: 40 },
+  retry: { color: colors.gold, fontSize: 9, fontWeight: "800", letterSpacing: 1 },
   exerciseInfo: { flex: 1, gap: 3 },
   exerciseName: { color: colors.ivory, fontSize: 12, fontWeight: "700" },
   muted: { color: colors.muted, fontSize: 10, lineHeight: 15 },

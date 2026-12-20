@@ -1,0 +1,676 @@
+import React, { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  ActivityIndicator,
+  Alert,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  View,
+} from "react-native";
+import { ApiError, apiRequest } from "../lib/api";
+import {
+  buildWorkoutPayload,
+  createWorkoutDraft,
+  nextScheduledWorkout,
+  summarizeWorkout,
+  validateWorkoutDraft,
+  type DraftSet,
+  type PlanDay,
+  type SavedPlan,
+  type WorkoutDraft,
+  type WorkoutSession,
+} from "../lib/workout-plan";
+
+const palette = {
+  bg: "#090A0B",
+  panel: "#17191C",
+  panel2: "#202328",
+  line: "#30343A",
+  gold: "#BFA477",
+  ivory: "#F2F0EA",
+  muted: "#96999F",
+  green: "#9EB49A",
+  red: "#E39B91",
+};
+
+const weekdays = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+
+type Props = {
+  view: "today" | "plan";
+  waterMl: number;
+  waterError: string;
+  onAddWater: () => void;
+  onCreatePlan: () => void;
+  onWorkoutStateChange: (active: boolean) => void;
+  onSessionSaved: (session: WorkoutSession) => void;
+  onReturnToToday: () => void;
+};
+
+function Action({
+  label,
+  onPress,
+  secondary = false,
+  disabled = false,
+}: {
+  label: string;
+  onPress: () => void;
+  secondary?: boolean;
+  disabled?: boolean;
+}) {
+  return (
+    <TouchableOpacity
+      accessibilityRole="button"
+      disabled={disabled}
+      activeOpacity={0.8}
+      onPress={onPress}
+      style={[styles.action, secondary && styles.secondaryAction, disabled && styles.disabled]}
+    >
+      <Text style={[styles.actionText, secondary && styles.secondaryActionText]}>{label}</Text>
+    </TouchableOpacity>
+  );
+}
+
+function HydrationCard({
+  waterMl,
+  waterError,
+  onAddWater,
+}: {
+  waterMl: number;
+  waterError: string;
+  onAddWater: () => void;
+}) {
+  return (
+    <View style={styles.waterCard}>
+      <View style={styles.waterInfo}>
+        <Text style={styles.cardEyebrow}>HYDRATION</Text>
+        <Text style={styles.waterTitle}>{waterMl.toLocaleString()} ml <Text style={styles.muted}>logged today</Text></Text>
+        {waterError ? <Text accessibilityRole="alert" style={styles.errorText}>{waterError}</Text> : null}
+      </View>
+      <Action label="+ 250 ml" secondary onPress={onAddWater} />
+    </View>
+  );
+}
+
+function formatDuration(totalSeconds: number): string {
+  const hours = Math.floor(totalSeconds / 3600);
+  const minutes = Math.floor((totalSeconds % 3600) / 60);
+  const seconds = totalSeconds % 60;
+  return hours > 0
+    ? `${hours}h ${String(minutes).padStart(2, "0")}m`
+    : `${minutes}m ${String(seconds).padStart(2, "0")}s`;
+}
+
+function formatTarget(day: PlanDay): string {
+  const sets = day.exercises.reduce((total, item) => total + item.targetSets, 0);
+  return `${day.exercises.length} ${day.exercises.length === 1 ? "exercise" : "exercises"} · ${sets} planned sets`;
+}
+
+export default function TrainingScreen({
+  view,
+  waterMl,
+  waterError,
+  onAddWater,
+  onCreatePlan,
+  onWorkoutStateChange,
+  onSessionSaved,
+  onReturnToToday,
+}: Props) {
+  const [plans, setPlans] = useState<SavedPlan[]>([]);
+  const [plansLoading, setPlansLoading] = useState(true);
+  const [plansError, setPlansError] = useState("");
+  const [selectedPlanId, setSelectedPlanId] = useState("");
+  const [selectedDayId, setSelectedDayId] = useState("");
+  const [templateBusy, setTemplateBusy] = useState(false);
+  const [planNotice, setPlanNotice] = useState("");
+  const [draft, setDraft] = useState<WorkoutDraft | null>(null);
+  const [activeExerciseIndex, setActiveExerciseIndex] = useState(0);
+  const [finishBusy, setFinishBusy] = useState(false);
+  const [finishError, setFinishError] = useState("");
+  const [restRemaining, setRestRemaining] = useState(0);
+  const [elapsedSeconds, setElapsedSeconds] = useState(0);
+  const [savedSession, setSavedSession] = useState<WorkoutSession | null>(null);
+
+  const loadPlans = useCallback(async () => {
+    setPlansLoading(true);
+    setPlansError("");
+    try {
+      const result = await apiRequest<{ data: SavedPlan[] }>("/api/v1/plans");
+      setPlans(result.data);
+      setSelectedPlanId((current) => result.data.some((plan) => plan.id === current)
+        ? current
+        : result.data[0]?.id ?? "");
+    } catch (cause) {
+      setPlansError(cause instanceof ApiError ? cause.message : "Could not load your workout plans. Check the API connection.");
+    } finally {
+      setPlansLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadPlans();
+  }, [loadPlans]);
+
+  const selectedPlan = useMemo(
+    () => plans.find((plan) => plan.id === selectedPlanId) ?? null,
+    [plans, selectedPlanId],
+  );
+  const recommendation = useMemo(
+    () => selectedPlan ? nextScheduledWorkout(selectedPlan, new Date().getDay()) : null,
+    [selectedPlan],
+  );
+
+  useEffect(() => {
+    if (!selectedPlan) {
+      setSelectedDayId("");
+      return;
+    }
+    const hasSelectedDay = selectedPlan.days.some((day) => day.id === selectedDayId);
+    if (!hasSelectedDay) setSelectedDayId(recommendation?.day.id ?? selectedPlan.days[0]?.id ?? "");
+  }, [recommendation?.day.id, selectedDayId, selectedPlan]);
+
+  useEffect(() => {
+    if (!draft) return;
+    const timer = setInterval(() => {
+      setElapsedSeconds(Math.max(0, Math.floor((Date.now() - new Date(draft.startedAt).getTime()) / 1000)));
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [draft]);
+
+  useEffect(() => {
+    if (restRemaining <= 0) return;
+    const timer = setTimeout(() => setRestRemaining((remaining) => Math.max(0, remaining - 1)), 1000);
+    return () => clearTimeout(timer);
+  }, [restRemaining]);
+
+  const selectedDay = selectedPlan?.days.find((day) => day.id === selectedDayId) ?? null;
+  const sortedDays = selectedPlan
+    ? [...selectedPlan.days].sort((left, right) => left.weekday - right.weekday)
+    : [];
+  const activeExercise = draft?.exercises[activeExerciseIndex] ?? null;
+  const completedSets = draft?.exercises.reduce(
+    (total, item) => total + item.sets.filter((set) => set.completed).length,
+    0,
+  ) ?? 0;
+  const plannedSets = draft?.exercises.reduce((total, item) => total + item.sets.length, 0) ?? 0;
+
+  const installTemplate = async () => {
+    setTemplateBusy(true);
+    setPlanNotice("");
+    try {
+      await apiRequest("/api/v1/plans/templates/ppl-6", {
+        method: "POST",
+        body: JSON.stringify({}),
+      });
+      await loadPlans();
+      setPlanNotice("The ready-made plan was added to your account.");
+    } catch (cause) {
+      setPlanNotice(cause instanceof ApiError ? cause.message : "Could not add the plan. Check the API connection.");
+    } finally {
+      setTemplateBusy(false);
+    }
+  };
+
+  const startWorkout = (plan: SavedPlan, day: PlanDay) => {
+    if (!day.exercises.length) return;
+    const nextDraft = createWorkoutDraft(plan, day);
+    setDraft(nextDraft);
+    setSavedSession(null);
+    setActiveExerciseIndex(0);
+    setElapsedSeconds(0);
+    setRestRemaining(0);
+    setFinishError("");
+    onWorkoutStateChange(true);
+  };
+
+  const updateSet = (exerciseId: string, setIndex: number, patch: Partial<DraftSet>) => {
+    setDraft((current) => current ? {
+      ...current,
+      exercises: current.exercises.map((exercise) => exercise.planned.id !== exerciseId
+        ? exercise
+        : {
+            ...exercise,
+            sets: exercise.sets.map((set, index) => index === setIndex ? { ...set, ...patch } : set),
+          }),
+    } : current);
+  };
+
+  const addSet = (exerciseId: string) => {
+    setDraft((current) => current ? {
+      ...current,
+      exercises: current.exercises.map((exercise) => exercise.planned.id !== exerciseId || exercise.sets.length >= 30
+        ? exercise
+        : { ...exercise, sets: [...exercise.sets, { reps: "", weightKg: "", completed: false }] }),
+    } : current);
+  };
+
+  const cancelWorkout = () => {
+    if (finishBusy) return;
+    Alert.alert(
+      "Discard this workout?",
+      "This workout has not been saved yet. Your entered sets will be discarded.",
+      [
+        { text: "Keep working out", style: "cancel" },
+        {
+          text: "Discard workout",
+          style: "destructive",
+          onPress: () => {
+            setDraft(null);
+            setFinishError("");
+            setRestRemaining(0);
+            onWorkoutStateChange(false);
+          },
+        },
+      ],
+    );
+  };
+
+  const finishWorkout = async () => {
+    if (!draft || finishBusy) return;
+    const validationError = validateWorkoutDraft(draft);
+    if (validationError) {
+      setFinishError(validationError);
+      return;
+    }
+
+    setFinishBusy(true);
+    setFinishError("");
+    try {
+      const finishedAt = new Date().toISOString();
+      const payload = buildWorkoutPayload(draft, finishedAt);
+      const result = await apiRequest<{ session: WorkoutSession }>("/api/v1/workout-sessions", {
+        method: "POST",
+        headers: { "Idempotency-Key": draft.requestKey },
+        body: JSON.stringify(payload),
+      });
+      setSavedSession(result.session);
+      onSessionSaved(result.session);
+      setDraft(null);
+      setRestRemaining(0);
+    } catch (cause) {
+      // Keep the draft and request key so retrying after a lost response cannot create a duplicate.
+      setFinishError(cause instanceof ApiError ? cause.message : "Could not save this workout. Your entries are still here; check your connection and retry.");
+    } finally {
+      setFinishBusy(false);
+    }
+  };
+
+  const returnToToday = () => {
+    setSavedSession(null);
+    setDraft(null);
+    onWorkoutStateChange(false);
+    onReturnToToday();
+  };
+
+  if (plansLoading && !plans.length) {
+    return (
+      <ScrollView contentContainerStyle={styles.content}>
+        <Text style={styles.eyebrow}>YOUR TRAINING</Text>
+        <Text style={styles.title}>{view === "today" ? "Today" : "Your plans"}</Text>
+        <View style={styles.stateCard}>
+          <ActivityIndicator color={palette.gold} />
+          <Text style={styles.muted}>Loading your saved plans…</Text>
+        </View>
+        {view === "today" ? <HydrationCard waterMl={waterMl} waterError={waterError} onAddWater={onAddWater} /> : null}
+      </ScrollView>
+    );
+  }
+
+  if (plansError && !plans.length) {
+    return (
+      <ScrollView contentContainerStyle={styles.content}>
+        <Text style={styles.eyebrow}>YOUR TRAINING</Text>
+        <Text style={styles.title}>{view === "today" ? "Today" : "Your plans"}</Text>
+        <View style={styles.stateCard}>
+          <Text style={styles.cardTitle}>Plans could not be loaded</Text>
+          <Text style={styles.muted}>{plansError}</Text>
+          <Action label="RETRY" onPress={() => { void loadPlans(); }} />
+        </View>
+        {view === "today" ? <HydrationCard waterMl={waterMl} waterError={waterError} onAddWater={onAddWater} /> : null}
+      </ScrollView>
+    );
+  }
+
+  if (savedSession) {
+    const summary = summarizeWorkout(savedSession);
+    return (
+      <ScrollView contentContainerStyle={styles.content}>
+        <Text style={styles.eyebrow}>SESSION SAVED</Text>
+        <Text style={styles.title}>Workout complete.</Text>
+        <View style={styles.heroCard}>
+          <Text style={styles.cardEyebrow}>{savedSession.title}</Text>
+          <Text style={styles.heroTitle}>Training recorded</Text>
+          <Text style={styles.muted}>The saved session is now available in your account history.</Text>
+          <View style={styles.summaryGrid}>
+            <SummaryMetric label="EXERCISES" value={summary.exercisesCompleted} />
+            <SummaryMetric label="SETS" value={summary.setsCompleted} />
+            <SummaryMetric label="REPS" value={summary.repetitions} />
+            <SummaryMetric label="VOLUME" value={`${Math.round(summary.volumeKg).toLocaleString()} kg`} />
+          </View>
+          <Text style={styles.dayDetail}>Duration · {formatDuration(summary.durationSeconds)}</Text>
+          <Text style={styles.smallNote}>Volume uses completed sets with a recorded weight.</Text>
+          <Action label="BACK TO TODAY" onPress={returnToToday} />
+        </View>
+      </ScrollView>
+    );
+  }
+
+  if (draft && activeExercise) {
+    return (
+      <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+        <TouchableOpacity disabled={finishBusy} accessibilityRole="button" accessibilityLabel="Cancel workout" onPress={cancelWorkout} style={styles.backButton}>
+          <Text style={styles.sectionRight}>← CANCEL WORKOUT</Text>
+        </TouchableOpacity>
+        <Text style={styles.eyebrow}>LIVE WORKOUT · {draft.planName}</Text>
+        <Text style={styles.title}>{draft.title}</Text>
+
+        <View style={styles.timerCard}>
+          <View><Text style={styles.cardEyebrow}>SESSION TIME</Text><Text style={styles.timer}>{formatDuration(elapsedSeconds)}</Text></View>
+          <View><Text style={styles.cardEyebrow}>SETS COMPLETED</Text><Text style={styles.timer}>{completedSets}/{plannedSets}</Text></View>
+        </View>
+
+        <View style={styles.exerciseNavigator}>
+          <Text style={styles.cardEyebrow}>EXERCISE {activeExerciseIndex + 1} OF {draft.exercises.length}</Text>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.exerciseChips}>
+            {draft.exercises.map((item, index) => (
+              <TouchableOpacity
+                key={item.planned.id}
+                disabled={finishBusy}
+                accessibilityRole="button"
+                accessibilityState={{ selected: index === activeExerciseIndex }}
+                onPress={() => setActiveExerciseIndex(index)}
+                style={[styles.exerciseChip, index === activeExerciseIndex && styles.exerciseChipActive]}
+              >
+                <Text numberOfLines={1} style={[styles.exerciseChipText, index === activeExerciseIndex && styles.exerciseChipTextActive]}>
+                  {item.planned.exercise.name}
+                </Text>
+              </TouchableOpacity>
+            ))}
+          </ScrollView>
+        </View>
+
+        <View style={styles.exerciseCard}>
+          <Text style={styles.exerciseName}>{activeExercise.planned.exercise.name}</Text>
+          <Text style={styles.dayDetail}>
+            Target {activeExercise.planned.targetSets} sets · {activeExercise.planned.repMin}–{activeExercise.planned.repMax} reps · Rest {activeExercise.planned.restSeconds}s
+          </Text>
+          {activeExercise.planned.notes ? <Text style={styles.exerciseNotes}>{activeExercise.planned.notes}</Text> : null}
+          <View style={styles.setHeader}>
+            <Text style={styles.setHead}>SET</Text><Text style={styles.setHead}>REPS</Text><Text style={styles.setHead}>KG</Text><Text style={styles.setHead}>DONE</Text>
+          </View>
+          {activeExercise.sets.map((set, index) => (
+            <View key={`${activeExercise.planned.id}-${index}`} style={[styles.setRow, set.completed && styles.setRowCompleted]}>
+              <Text style={styles.setCell}>{String(index + 1).padStart(2, "0")}</Text>
+              <TextInput
+                accessibilityLabel={`${activeExercise.planned.exercise.name}, set ${index + 1}, reps`}
+                editable={!finishBusy}
+                value={set.reps}
+                onChangeText={(value) => updateSet(activeExercise.planned.id, index, { reps: value })}
+                keyboardType="number-pad"
+                style={styles.setInput}
+                placeholder={`${activeExercise.planned.repMin}`}
+                placeholderTextColor={palette.muted}
+                maxLength={3}
+              />
+              <TextInput
+                accessibilityLabel={`${activeExercise.planned.exercise.name}, set ${index + 1}, weight in kilograms`}
+                editable={!finishBusy}
+                value={set.weightKg}
+                onChangeText={(value) => updateSet(activeExercise.planned.id, index, { weightKg: value })}
+                keyboardType="decimal-pad"
+                style={styles.setInput}
+                placeholder="—"
+                placeholderTextColor={palette.muted}
+                maxLength={7}
+              />
+              <TouchableOpacity
+                disabled={finishBusy}
+                accessibilityRole="checkbox"
+                accessibilityLabel={`${set.completed ? "Unmark" : "Mark"} set ${index + 1} complete`}
+                accessibilityState={{ checked: set.completed }}
+                onPress={() => {
+                  updateSet(activeExercise.planned.id, index, { completed: !set.completed });
+                  setRestRemaining(set.completed ? 0 : activeExercise.planned.restSeconds);
+                }}
+                style={[styles.check, set.completed && styles.checkDone]}
+              >
+                <Text style={styles.checkText}>{set.completed ? "✓" : ""}</Text>
+              </TouchableOpacity>
+            </View>
+          ))}
+
+          <TouchableOpacity
+            accessibilityRole="button"
+            disabled={finishBusy || activeExercise.sets.length >= 30}
+            onPress={() => addSet(activeExercise.planned.id)}
+            style={[styles.addSetButton, (finishBusy || activeExercise.sets.length >= 30) && styles.disabled]}
+          >
+            <Text style={styles.addSetText}>+ ADD SET</Text>
+          </TouchableOpacity>
+        </View>
+
+        {restRemaining > 0 ? (
+          <View style={styles.restCard}>
+            <View><Text style={styles.cardEyebrow}>REST TIMER</Text><Text style={styles.timer}>{formatDuration(restRemaining)}</Text></View>
+            <TouchableOpacity accessibilityRole="button" onPress={() => setRestRemaining(0)}><Text style={styles.sectionRight}>SKIP REST</Text></TouchableOpacity>
+          </View>
+        ) : null}
+
+        <View style={styles.exerciseControls}>
+          <Action label="← PREVIOUS" secondary disabled={finishBusy || activeExerciseIndex === 0} onPress={() => setActiveExerciseIndex((index) => Math.max(0, index - 1))} />
+          <Action label={activeExerciseIndex === draft.exercises.length - 1 ? "LAST EXERCISE" : "NEXT →"} secondary disabled={finishBusy || activeExerciseIndex === draft.exercises.length - 1} onPress={() => setActiveExerciseIndex((index) => Math.min(draft.exercises.length - 1, index + 1))} />
+        </View>
+        {finishError ? <Text accessibilityRole="alert" style={styles.errorText}>{finishError}</Text> : null}
+        <Action label={finishBusy ? "SAVING WORKOUT…" : "FINISH & SAVE WORKOUT"} disabled={finishBusy} onPress={() => { void finishWorkout(); }} />
+        <Text style={styles.smallNote}>Your workout stays on this screen if saving fails. Retry to submit the same session safely.</Text>
+      </ScrollView>
+    );
+  }
+
+  if (!plans.length) {
+    return (
+      <ScrollView contentContainerStyle={styles.content}>
+        <Text style={styles.eyebrow}>{view === "today" ? "YOUR TRAINING" : "PROGRAMMING"}</Text>
+        <Text style={styles.title}>{view === "today" ? "Today" : "Your plans"}</Text>
+        <View style={styles.stateCard}>
+          <Text style={styles.cardTitle}>No saved plans yet</Text>
+          <Text style={styles.muted}>Create a plan or add the ready-made plan to set up your training days.</Text>
+          <Action label="CREATE CUSTOM PLAN" onPress={onCreatePlan} />
+          <Action label={templateBusy ? "ADDING PLAN…" : "ADD READY-MADE PLAN"} secondary disabled={templateBusy} onPress={() => { void installTemplate(); }} />
+          {planNotice ? <Text style={styles.smallNote}>{planNotice}</Text> : null}
+        </View>
+        {view === "today" ? <HydrationCard waterMl={waterMl} waterError={waterError} onAddWater={onAddWater} /> : null}
+      </ScrollView>
+    );
+  }
+
+  return (
+    <ScrollView contentContainerStyle={styles.content}>
+      <Text style={styles.eyebrow}>{view === "today" ? "YOUR TRAINING" : "PROGRAMMING"}</Text>
+      <Text style={styles.title}>{view === "today" ? "Today" : "Your plans"}</Text>
+      <Text style={styles.muted}>{view === "today" ? "Your schedule, taken from the plan you selected." : "Choose a plan and review its saved training days."}</Text>
+
+      <View style={styles.sectionTitle}>
+        <Text style={styles.sectionHeading}>SAVED PLANS</Text>
+        {plansLoading ? <ActivityIndicator size="small" color={palette.gold} /> : null}
+      </View>
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.planChoices}>
+        {plans.map((plan) => (
+          <TouchableOpacity
+            key={plan.id}
+            accessibilityRole="button"
+            accessibilityState={{ selected: plan.id === selectedPlanId }}
+            onPress={() => { setSelectedPlanId(plan.id); setPlanNotice(""); }}
+            style={[styles.planChoice, plan.id === selectedPlanId && styles.planChoiceActive]}
+          >
+            <Text numberOfLines={2} style={[styles.planChoiceName, plan.id === selectedPlanId && styles.goldText]}>{plan.name}</Text>
+            <Text style={styles.planChoiceDetail}>{plan.days.length} {plan.days.length === 1 ? "day" : "days"}</Text>
+          </TouchableOpacity>
+        ))}
+      </ScrollView>
+
+      {selectedPlan && view === "today" ? (
+        <View style={styles.heroCard}>
+          <Text style={styles.cardEyebrow}>{recommendation?.daysAway === 0 ? "TODAY'S SCHEDULED WORKOUT" : "NEXT SCHEDULED WORKOUT"}</Text>
+          {recommendation ? (
+            <>
+              <Text style={styles.heroTitle}>{recommendation.day.title}</Text>
+              <Text style={styles.heroDetail}>{weekdays[recommendation.day.weekday]} · {formatTarget(recommendation.day)}</Text>
+              <View style={styles.plannedExerciseList}>
+                {recommendation.day.exercises.map((item) => (
+                  <View key={item.id} style={styles.plannedExerciseRow}>
+                    <Text style={styles.dayTitle}>{item.exercise.name}</Text>
+                    <Text style={styles.dayDetail}>{item.targetSets} × {item.repMin}–{item.repMax}</Text>
+                  </View>
+                ))}
+              </View>
+              <Action label="START THIS WORKOUT →" onPress={() => startWorkout(selectedPlan, recommendation.day)} />
+            </>
+          ) : (
+            <Text style={styles.muted}>This plan has no exercises configured yet. Choose a day below or edit the plan.</Text>
+          )}
+        </View>
+      ) : null}
+
+      <View style={styles.sectionTitle}>
+        <Text style={styles.sectionHeading}>{view === "today" ? "PLAN SCHEDULE" : "TRAINING DAYS"}</Text>
+        {selectedPlan ? <Text style={styles.sectionRight}>{selectedPlan.name.toUpperCase()}</Text> : null}
+      </View>
+      {selectedPlan && sortedDays.length ? sortedDays.map((day) => {
+        const selected = day.id === selectedDayId;
+        return (
+          <View key={day.id} style={[styles.dayCard, selected && styles.dayCardSelected]}>
+            <TouchableOpacity
+              accessibilityRole="button"
+              accessibilityState={{ selected }}
+              onPress={() => setSelectedDayId(day.id)}
+              style={styles.dayCardHead}
+            >
+              <View style={[styles.dayBadge, selected && styles.dayBadgeActive]}>
+                <Text style={[styles.dayBadgeText, selected && styles.dayBadgeTextActive]}>{weekdays[day.weekday].slice(0, 3).toUpperCase()}</Text>
+              </View>
+              <View style={styles.dayInfo}>
+                <Text style={styles.dayTitle}>{day.title}</Text>
+                <Text style={styles.dayDetail}>{day.exercises.length ? formatTarget(day) : "No exercises configured"}</Text>
+              </View>
+              <Text style={styles.planArrow}>{selected ? "⌄" : "›"}</Text>
+            </TouchableOpacity>
+            {selected ? (
+              <View style={styles.dayExpanded}>
+                {day.exercises.length ? day.exercises.map((item) => (
+                  <View key={item.id} style={styles.plannedExerciseRow}>
+                    <View style={styles.dayInfo}>
+                      <Text style={styles.dayTitle}>{item.exercise.name}</Text>
+                      {item.notes ? <Text style={styles.dayDetail}>{item.notes}</Text> : null}
+                    </View>
+                    <Text style={styles.targetText}>{item.targetSets} × {item.repMin}–{item.repMax}</Text>
+                  </View>
+                )) : <Text style={styles.muted}>This is a recovery or open day. No workout logger is available until exercises are added to the plan.</Text>}
+                {day.exercises.length ? <Action label="START THIS DAY" onPress={() => startWorkout(selectedPlan, day)} /> : null}
+              </View>
+            ) : null}
+          </View>
+        );
+      }) : (
+        <View style={styles.stateCard}>
+          <Text style={styles.cardTitle}>No training days configured</Text>
+          <Text style={styles.muted}>Edit this plan to add a day and its exercises.</Text>
+        </View>
+      )}
+
+      {plansError ? <Text accessibilityRole="alert" style={styles.errorText}>{plansError}</Text> : null}
+      {planNotice ? <Text style={styles.smallNote}>{planNotice}</Text> : null}
+      <Action label="CREATE CUSTOM PLAN" secondary onPress={onCreatePlan} />
+      <Action label={templateBusy ? "ADDING PLAN…" : "ADD READY-MADE PLAN"} secondary disabled={templateBusy} onPress={() => { void installTemplate(); }} />
+      {view === "today" ? <HydrationCard waterMl={waterMl} waterError={waterError} onAddWater={onAddWater} /> : null}
+      {view === "today" ? <Text style={styles.footerNote}>TRAIN WITH INTENTION · RECOVER WITH PURPOSE</Text> : null}
+    </ScrollView>
+  );
+}
+
+function SummaryMetric({ label, value }: { label: string; value: number | string }) {
+  return (
+    <View style={styles.summaryMetric}>
+      <Text style={styles.summaryValue}>{value}</Text>
+      <Text style={styles.summaryLabel}>{label}</Text>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  content: { padding: 22, paddingBottom: 40, gap: 16 },
+  eyebrow: { color: palette.gold, fontSize: 9, fontWeight: "800", letterSpacing: 1.5 },
+  title: { color: palette.ivory, fontSize: 32, lineHeight: 38, fontWeight: "700" },
+  muted: { color: palette.muted, fontSize: 11, lineHeight: 17 },
+  smallNote: { color: "#777B81", fontSize: 10, lineHeight: 16 },
+  errorText: { color: palette.red, fontSize: 11, lineHeight: 16 },
+  sectionTitle: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8, marginTop: 3 },
+  sectionHeading: { color: palette.ivory, fontSize: 10, fontWeight: "800", letterSpacing: 1.2 },
+  sectionRight: { color: palette.gold, fontSize: 9, fontWeight: "700", letterSpacing: 0.8 },
+  stateCard: { backgroundColor: palette.panel, borderColor: palette.line, borderWidth: 1, borderRadius: 14, padding: 16, gap: 10 },
+  waterCard: { backgroundColor: palette.panel, padding: 15, borderRadius: 14, borderWidth: 1, borderColor: palette.line, flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 12 },
+  waterInfo: { flex: 1 },
+  waterTitle: { color: palette.ivory, fontSize: 19, fontWeight: "700", marginTop: 7 },
+  footerNote: { color: "#62666C", fontSize: 8, letterSpacing: 1.5, textAlign: "center", marginVertical: 7 },
+  cardTitle: { color: palette.ivory, fontSize: 15, fontWeight: "700" },
+  heroCard: { backgroundColor: palette.panel, borderRadius: 16, padding: 16, borderWidth: 1, borderColor: "#34302A", gap: 11 },
+  cardEyebrow: { color: palette.gold, fontSize: 8, fontWeight: "800", letterSpacing: 1.25 },
+  heroTitle: { color: palette.ivory, fontSize: 23, fontWeight: "700" },
+  heroDetail: { color: palette.muted, fontSize: 11, lineHeight: 16 },
+  action: { backgroundColor: palette.gold, borderRadius: 9, minHeight: 46, paddingHorizontal: 12, paddingVertical: 12, alignItems: "center", justifyContent: "center", marginTop: 3 },
+  actionText: { color: "#111210", fontSize: 9, fontWeight: "900", letterSpacing: 0.9, textAlign: "center" },
+  secondaryAction: { backgroundColor: palette.panel2, borderWidth: 1, borderColor: palette.line },
+  secondaryActionText: { color: palette.ivory },
+  disabled: { opacity: 0.45 },
+  planChoices: { gap: 9, paddingRight: 20 },
+  planChoice: { width: 150, minHeight: 72, backgroundColor: palette.panel, borderRadius: 11, borderWidth: 1, borderColor: palette.line, padding: 11, justifyContent: "space-between" },
+  planChoiceActive: { borderColor: palette.gold },
+  planChoiceName: { color: palette.ivory, fontSize: 11, fontWeight: "700", lineHeight: 15 },
+  planChoiceDetail: { color: palette.muted, fontSize: 9, marginTop: 6 },
+  goldText: { color: palette.gold },
+  dayCard: { backgroundColor: palette.panel, borderRadius: 13, borderWidth: 1, borderColor: palette.line, overflow: "hidden" },
+  dayCardSelected: { borderColor: "#66563E" },
+  dayCardHead: { minHeight: 66, paddingHorizontal: 12, paddingVertical: 11, flexDirection: "row", alignItems: "center", gap: 10 },
+  dayBadge: { width: 38, height: 36, borderRadius: 8, backgroundColor: palette.panel2, alignItems: "center", justifyContent: "center" },
+  dayBadgeActive: { backgroundColor: palette.gold },
+  dayBadgeText: { color: palette.gold, fontSize: 8, fontWeight: "800" },
+  dayBadgeTextActive: { color: palette.bg },
+  dayInfo: { flex: 1, gap: 4 },
+  dayTitle: { color: palette.ivory, fontSize: 12, fontWeight: "700" },
+  dayDetail: { color: palette.muted, fontSize: 9, lineHeight: 14 },
+  planArrow: { color: palette.gold, fontSize: 20, paddingHorizontal: 4 },
+  dayExpanded: { borderTopWidth: 1, borderTopColor: palette.line, padding: 12, gap: 9 },
+  plannedExerciseList: { gap: 8, marginTop: 3 },
+  plannedExerciseRow: { minHeight: 38, flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 10, borderTopWidth: 1, borderTopColor: palette.line, paddingTop: 8 },
+  targetText: { color: palette.gold, fontSize: 10, fontWeight: "700" },
+  timerCard: { backgroundColor: palette.panel, borderWidth: 1, borderColor: palette.line, padding: 15, borderRadius: 14, flexDirection: "row", justifyContent: "space-between", gap: 12 },
+  timer: { color: palette.ivory, fontSize: 21, fontWeight: "700", marginTop: 5, fontVariant: ["tabular-nums"] },
+  exerciseNavigator: { gap: 9 },
+  exerciseChips: { gap: 7, paddingRight: 20 },
+  exerciseChip: { minHeight: 40, maxWidth: 180, justifyContent: "center", backgroundColor: palette.panel, borderWidth: 1, borderColor: palette.line, borderRadius: 8, paddingHorizontal: 11 },
+  exerciseChipActive: { borderColor: palette.gold, backgroundColor: palette.panel2 },
+  exerciseChipText: { color: palette.muted, fontSize: 9, fontWeight: "700" },
+  exerciseChipTextActive: { color: palette.ivory },
+  exerciseCard: { backgroundColor: palette.panel, borderWidth: 1, borderColor: palette.line, borderRadius: 14, padding: 14 },
+  exerciseName: { color: palette.ivory, fontSize: 16, fontWeight: "700", marginBottom: 5 },
+  exerciseNotes: { color: palette.muted, fontSize: 10, lineHeight: 15, marginTop: 7 },
+  setHeader: { flexDirection: "row", alignItems: "center", paddingTop: 15, paddingBottom: 8, borderBottomWidth: 1, borderBottomColor: palette.line },
+  setHead: { flex: 1, color: palette.muted, fontSize: 7, letterSpacing: 0.5, textAlign: "center" },
+  setRow: { minHeight: 50, flexDirection: "row", alignItems: "center", paddingVertical: 6, borderBottomWidth: 1, borderBottomColor: "#292C30", gap: 5 },
+  setRowCompleted: { backgroundColor: "#9EB49A0D" },
+  setCell: { flex: 0.55, color: palette.ivory, fontSize: 11, textAlign: "center" },
+  setInput: { flex: 1, minHeight: 40, color: palette.ivory, fontSize: 12, borderWidth: 1, borderColor: palette.line, borderRadius: 6, paddingVertical: 5, paddingHorizontal: 4, textAlign: "center" },
+  check: { width: 38, height: 38, borderRadius: 8, borderWidth: 1, borderColor: palette.gold, alignItems: "center", justifyContent: "center" },
+  checkDone: { backgroundColor: palette.gold },
+  checkText: { color: palette.bg, fontSize: 16, fontWeight: "900" },
+  addSetButton: { minHeight: 44, alignItems: "center", justifyContent: "center", marginTop: 6 },
+  addSetText: { color: palette.gold, fontSize: 9, fontWeight: "800", letterSpacing: 1 },
+  restCard: { backgroundColor: palette.panel2, borderColor: palette.gold, borderWidth: 1, borderRadius: 12, padding: 13, flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
+  exerciseControls: { flexDirection: "row", gap: 8 },
+  backButton: { minHeight: 42, justifyContent: "center", alignSelf: "flex-start", paddingRight: 12 },
+  summaryGrid: { flexDirection: "row", flexWrap: "wrap", gap: 8, marginVertical: 4 },
+  summaryMetric: { width: "48%", flexGrow: 1, minHeight: 68, backgroundColor: palette.panel2, borderRadius: 9, padding: 10, justifyContent: "center", gap: 5 },
+  summaryValue: { color: palette.ivory, fontSize: 18, fontWeight: "700" },
+  summaryLabel: { color: palette.muted, fontSize: 7, fontWeight: "800", letterSpacing: 0.8 },
+});
