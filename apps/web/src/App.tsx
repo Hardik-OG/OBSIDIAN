@@ -283,7 +283,7 @@ export default function App() {
         const set = rows[index];
         if (!set.completed) continue;
         const reps = Number(set.reps);
-        if (!Number.isInteger(reps) || reps < 1 || reps > 3600) {
+        if (!Number.isInteger(reps) || reps < 1 || reps > 100) {
           setError(`Enter valid ${guidance.repsLabel.toLowerCase()} for set ${index + 1} of ${exercise.exercise.name}.`);
           return;
         }
@@ -552,7 +552,7 @@ export default function App() {
                     <input
                       type="number"
                       min="1"
-                      max="3600"
+                      max="100"
                       value={set.reps}
                       onChange={(e) => updateLogSet(item.exercise.slug, setIndex, { reps: e.target.value })}
                       aria-label={`${item.exercise.name}, set ${setIndex + 1}, ${guidance.repsLabel}`}
