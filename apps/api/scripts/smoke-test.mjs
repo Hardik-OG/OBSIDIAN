@@ -118,7 +118,7 @@ async function main() {
   }
 
   const recentSessions = await request("/api/v1/workout-sessions/recent", { token: accessToken });
-  const savedRecentSets = recentSessions.data[0]?.exercises[0]?.sets ?? [];
+  const savedRecentSets = recentSessions.data.data[0]?.exercises[0]?.sets ?? [];
   if (savedRecentSets.length !== 3) throw new Error("Recent workout response did not return all three sets.");
 
   await request(`/api/v1/workout-sessions/${session.data.session.id}/finish`, {
