@@ -27,6 +27,7 @@ services:
       PORT: 4000
       NODE_ENV: development
       DATABASE_URL: postgresql://postgres:postgres@postgres:5432/obsidian?schema=public
+      DIRECT_URL: postgresql://postgres:postgres@postgres:5432/obsidian?schema=public
       AUTH_ACCESS_SECRET: ${AUTH_ACCESS_SECRET:-local-development-secret-change-this-before-deployment}
       CORS_ORIGIN: ${CORS_ORIGIN:-http://localhost:8081}
       GOOGLE_CLIENT_IDS: ${GOOGLE_CLIENT_IDS:-}
