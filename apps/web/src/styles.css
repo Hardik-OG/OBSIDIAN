@@ -215,3 +215,212 @@
  .progress-record-row>div strong,.progress-history-row>div strong{font-size:13px}
  .progress-record-row>div small,.progress-history-row>div small{font-size:11px}
 }
+
+
+/* Full workout session logger */
+.multi-set-modal{
+  width:min(940px,100%);
+  max-height:92vh;
+  padding:28px;
+}
+.logger-heading h3{
+  font-size:26px;
+}
+.logger-heading .muted{
+  font-size:14px;
+  margin-top:7px;
+}
+.logger-progress{
+  display:flex;
+  flex-wrap:wrap;
+  gap:10px 22px;
+  padding:12px 15px;
+  margin:16px 0 10px;
+  border:1px solid #34383d;
+  border-radius:9px;
+  background:#101214;
+}
+.logger-progress>div{
+  display:flex;
+  align-items:baseline;
+  gap:6px;
+}
+.logger-progress strong{
+  font:700 19px Manrope,sans-serif;
+  color:var(--gold);
+  font-variant-numeric:tabular-nums;
+}
+.logger-progress span{
+  font-size:12px;
+  color:#b9bec4;
+}
+.multi-set-modal .load-guidance{
+  margin-top:10px;
+  margin-bottom:17px;
+}
+.multi-set-list{
+  display:grid;
+  gap:15px;
+}
+.log-exercise-card{
+  border:1px solid #34383d;
+  border-radius:11px;
+  padding:16px 17px 12px;
+  background:#111417;
+}
+.log-exercise-heading{
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:14px;
+  margin-bottom:14px;
+}
+.log-exercise-heading h4{
+  margin:0;
+  color:var(--ivory);
+  font-size:16px;
+  line-height:1.35;
+  font-weight:650;
+}
+.log-exercise-heading p{
+  margin:5px 0 0;
+  color:#aab0b7;
+  font-size:12px;
+  line-height:1.4;
+}
+.exercise-complete-count{
+  flex:none;
+  min-width:45px;
+  padding:6px 9px;
+  text-align:center;
+  border:1px solid #45413a;
+  border-radius:7px;
+  color:#e0d2b8;
+  font-size:12px;
+  font-weight:700;
+  font-variant-numeric:tabular-nums;
+}
+.set-grid-header,
+.multi-set-row{
+  display:grid;
+  grid-template-columns:54px minmax(82px,.8fr) minmax(150px,1.2fr) 74px;
+  align-items:center;
+  gap:12px;
+}
+.set-grid-header{
+  padding:0 0 8px;
+  color:#b7bdc3;
+  font-size:10px;
+  line-height:1.3;
+  font-weight:700;
+  letter-spacing:.09em;
+}
+.multi-set-row{
+  min-height:54px;
+  padding:8px 0;
+  border-top:1px solid #2c3035;
+}
+.multi-set-row.completed{
+  background:linear-gradient(90deg,rgba(191,164,119,.08),transparent 75%);
+}
+.set-number{
+  color:#e3d3b6;
+  font-size:13px;
+  font-weight:700;
+  font-variant-numeric:tabular-nums;
+}
+.set-input-wrap{
+  display:block;
+  min-width:0;
+}
+.multi-set-row input{
+  width:100%;
+  min-height:42px;
+  padding:9px 11px;
+  font-size:14px;
+  font-variant-numeric:tabular-nums;
+}
+.set-complete{
+  min-height:36px;
+  padding:7px 9px;
+  border:1px solid #45413a;
+  border-radius:7px;
+  background:#191c20;
+  color:#c2c5c8;
+  font-size:11px;
+  font-weight:650;
+  cursor:pointer;
+  transition:background .16s ease,border-color .16s ease,color .16s ease;
+}
+.set-complete:hover{
+  border-color:var(--gold);
+  color:var(--ivory);
+}
+.set-complete.active{
+  background:#bfa477;
+  border-color:#bfa477;
+  color:#111;
+  font-size:15px;
+}
+.exercise-card-footer{
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  flex-wrap:wrap;
+  gap:8px 16px;
+  padding-top:11px;
+  border-top:1px solid #2c3035;
+}
+.exercise-card-footer .field-hint{
+  color:#aeb4ba;
+  font-size:11px;
+  line-height:1.4;
+}
+.add-set-button{
+  border:0;
+  background:transparent;
+  color:#d5bd92;
+  font-size:12px;
+  font-weight:700;
+  padding:5px 0;
+  cursor:pointer;
+}
+.add-set-button:hover{text-decoration:underline}
+.add-set-button:disabled{opacity:.4;cursor:not-allowed;text-decoration:none}
+.logger-error{
+  margin:15px 0 0;
+  font-size:13px;
+}
+.logger-actions{
+  position:sticky;
+  bottom:-1px;
+  padding:14px 0 2px;
+  margin-top:18px;
+  background:linear-gradient(180deg,rgba(20,22,25,0),#141619 24%);
+}
+@media(max-width:720px){
+  .multi-set-modal{
+    width:100%;
+    max-height:94vh;
+    padding:19px 14px;
+  }
+  .logger-heading h3{font-size:22px}
+  .logger-heading .muted{font-size:13px}
+  .logger-progress{padding:10px 12px;gap:8px 17px}
+  .logger-progress strong{font-size:17px}
+  .logger-progress span{font-size:11px}
+  .log-exercise-card{padding:13px 11px 10px}
+  .log-exercise-heading h4{font-size:14px}
+  .log-exercise-heading p{font-size:11px}
+  .set-grid-header,
+  .multi-set-row{
+    grid-template-columns:31px minmax(55px,.78fr) minmax(98px,1.22fr) 54px;
+    gap:6px;
+  }
+  .set-grid-header{font-size:8px;letter-spacing:.04em}
+  .set-number{font-size:11px}
+  .multi-set-row input{min-height:39px;padding:8px 6px;font-size:13px}
+  .set-complete{min-height:34px;padding:6px 4px;font-size:10px}
+  .exercise-card-footer .field-hint{font-size:10px}
+  .add-set-button{font-size:11px}
+}
