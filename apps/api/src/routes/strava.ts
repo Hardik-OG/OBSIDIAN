@@ -25,8 +25,9 @@ function stateHash(value: string): string {
 type OAuthTarget = { platform: "mobile" } | { platform: "web"; origin: string };
 
 function configuredWebOrigins(): Set<string> {
-  const configured = process.env.CORS_ORIGIN ?? "";
   const origins = new Set<string>();
+  const configured = [process.env.CORS_ORIGIN ?? "", process.env.CORS_ORIGIN_ADDITIONAL ?? ""]
+    .join(",");
   for (const entry of configured.split(",").map((item) => item.trim()).filter(Boolean)) {
     if (entry === "*") continue;
     try {

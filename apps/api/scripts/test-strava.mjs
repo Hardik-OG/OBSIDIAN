@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 const webOrigin = "https://obsidian.example";
+const additionalWebOrigin = "https://obsidian-k2erm6ewe-hardik-ogs-projects.vercel.app";
 const mobileScheme = "obsidian://strava-connected";
 const apiEmailPrefix = `strava-ci-${Date.now()}-${Math.random().toString(36).slice(2)}`;
 const emailA = `${apiEmailPrefix}-a@obsidian.test`;
@@ -12,6 +13,7 @@ process.env.STRAVA_CLIENT_SECRET = "strava-ci-client-secret";
 process.env.STRAVA_REDIRECT_URI = "https://api.obsidian.example/api/v1/strava/callback";
 process.env.STRAVA_TOKEN_ENCRYPTION_KEY = Buffer.alloc(32, 7).toString("base64");
 process.env.CORS_ORIGIN = `${webOrigin},http://localhost:5173`;
+process.env.CORS_ORIGIN_ADDITIONAL = additionalWebOrigin;
 process.env.AUTH_ACCESS_SECRET ??= "obsidian-strava-ci-only-secret-2026-0123456789";
 
 test("Strava OAuth, sync, ownership, disconnect, and reconnect", async () => {
@@ -175,6 +177,16 @@ test("Strava OAuth, sync, ownership, disconnect, and reconnect", async () => {
     const firstState = authorizationUrl.searchParams.get("state");
     assert.ok(firstState?.startsWith("w."));
     assert.equal(authorizationUrl.searchParams.has("client_secret"), false);
+
+    const additionalOriginStart = await startWeb(tokenA, additionalWebOrigin);
+    assert.equal(additionalOriginStart.status, 200, "web OAuth must accept origins from CORS_ORIGIN_ADDITIONAL");
+    const additionalOriginUrl = new URL((await additionalOriginStart.json()).authorizationUrl);
+    const additionalOriginCallback = await callback({
+      state: additionalOriginUrl.searchParams.get("state"),
+      code: "primary-athlete",
+      scope: "activity:read_all",
+    });
+    assert.equal(additionalOriginCallback.headers.get("location"), `${additionalWebOrigin}/?strava=connected`);
 
     const success = await callback({ state: firstState, code: "primary-athlete", scope: "read,activity:read_all", redirect: "https://attacker.example" });
     assert.equal(success.status, 302);
