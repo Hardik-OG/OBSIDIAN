@@ -1,4 +1,5 @@
-import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import type { FormEvent, ReactNode } from "react";
 
 const API_URL = (import.meta.env.VITE_API_URL || "http://localhost:4000").replace(/\/$/, "");
 const ACCESS_KEY = "obsidian.web.access";
@@ -333,6 +334,6 @@ export default function App() {
 function Stat({ label, value, suffix, detail }: { label: string; value: string | number; suffix: string; detail: string }) {
   return <article className="stat-card"><p className="eyebrow">{label}</p><div className="stat-value">{value}<small>{suffix}</small></div><p className="muted">{detail}</p></article>;
 }
-function Empty({ title, body, action }: { title: string; body: string; action: React.ReactNode }) {
+function Empty({ title, body, action }: { title: string; body: string; action: ReactNode }) {
   return <div className="empty-state"><span className="empty-symbol">O</span><h3>{title}</h3><p className="muted">{body}</p>{action}</div>;
 }
