@@ -15,4 +15,4 @@ RUN pnpm --filter @obsidian/api db:generate
 RUN pnpm --filter @obsidian/api build
 
 EXPOSE 4000
-CMD ["pnpm", "--filter", "@obsidian/api", "start"]
+CMD ["sh", "-c", "pnpm --filter @obsidian/api db:push && pnpm --filter @obsidian/api db:seed && exec pnpm --filter @obsidian/api start"]
