@@ -6,7 +6,7 @@ const ACCESS_KEY = "obsidian.web.access";
 const REFRESH_KEY = "obsidian.web.refresh";
 
 type User = { id: string; email: string; profile?: { displayName?: string | null; goal?: string } | null };
-type Exercise = { slug: string; name: string };
+type Exercise = { slug: string; name: string; equipment?: string };
 type PlanExercise = { id: string; targetSets: number; repMin: number; repMax: number; restSeconds: number; exercise: Exercise };
 type PlanDay = { id: string; weekday: number; title: string; exercises: PlanExercise[] };
 type Plan = { id: string; name: string; days: PlanDay[] };
@@ -64,6 +64,45 @@ function formatDuration(seconds: number) {
 function shortGoal(goal?: string) {
   const values: Record<string, string> = { HYPERTROPHY: "Muscle building", STRENGTH: "Strength", FAT_LOSS: "Fat loss", GENERAL_FITNESS: "General fitness" };
   return values[goal || ""] || "Your training";
+}
+
+function getExerciseLogGuidance(exercise: Exercise) {
+  const equipment = exercise.equipment?.toLowerCase();
+  const slug = exercise.slug.toLowerCase();
+
+  if (equipment === "dumbbell" || slug.includes("db-")) {
+    return {
+      loadLabel: "KG PER DUMBBELL",
+      loadHint: "Enter one dumbbell's weight, not both combined.",
+      repsLabel: "Reps",
+    };
+  }
+  if (equipment === "barbell") {
+    return {
+      loadLabel: "KG TOTAL",
+      loadHint: "Add the bar and all plates together.",
+      repsLabel: "Reps",
+    };
+  }
+  if (equipment === "machine" || equipment === "cable") {
+    return {
+      loadLabel: "KG ON STACK",
+      loadHint: "Use the weight shown on the machine.",
+      repsLabel: "Reps",
+    };
+  }
+  if (equipment === "bodyweight") {
+    return {
+      loadLabel: "KG ADDED",
+      loadHint: "Leave at 0 if you did not add weight.",
+      repsLabel: slug === "plank" ? "Seconds" : "Reps",
+    };
+  }
+  return {
+    loadLabel: "LOAD (KG)",
+    loadHint: "Enter the external weight used.",
+    repsLabel: slug === "plank" ? "Seconds" : "Reps",
+  };
 }
 
 export default function App() {
@@ -170,7 +209,7 @@ export default function App() {
   function openLogger(day: PlanDay) {
     setSelectedDay(day);
     const next: Record<string, { reps: string; weight: string }> = {};
-    day.exercises.forEach((item) => { next[item.exercise.slug] = { reps: String(item.repMin), weight: "" }; });
+    day.exercises.forEach((item) => { next[item.exercise.slug] = { reps: String(item.repMin), weight: item.exercise.equipment === "Bodyweight" ? "0" : "" }; });
     setLogValues(next);
   }
 
@@ -240,25 +279,25 @@ export default function App() {
     finally { setBusy(false); }
   }
 
-  if (checking) return <div className="boot"><span className="brand-mark">O</span><p>Preparing your performance space…</p></div>;
+  if (checking) return <div className="boot"><span className="brand-mark">O</span><p>Loading OBSIDIAN…</p></div>;
 
   if (!user) return (
     <main className="auth-shell">
       <section className="auth-story">
         <div className="brand"><span className="brand-mark">O</span><span>OBSIDIAN</span></div>
         <div className="story-copy">
-          <p className="eyebrow">YOUR PERSONAL PERFORMANCE SYSTEM</p>
-          <h1>Train with intent.<br /><em>Measure what matters.</em></h1>
-          <p className="muted">Your training, progress and running activity — in one calm, focused workspace.</p>
+          <p className="eyebrow">TRAINING · STRENGTH · RUNNING</p>
+          <h1>Your training.<br /><em>Clearly recorded.</em></h1>
+          <p className="muted">Log workouts, track strength and keep your runs in one place.</p>
           <div className="story-foot"><span>GYM</span><i /> <span>PERFORMANCE</span><i /> <span>RUN</span></div>
         </div>
-        <p className="auth-copyright">OBSIDIAN · BUILT FOR CONSISTENCY</p>
+        <p className="auth-copyright">OBSIDIAN · TRAINING LOG</p>
       </section>
       <section className="auth-panel">
         <div className="auth-box">
-          <p className="eyebrow">WELCOME TO OBSIDIAN</p>
-          <h2>{authMode === "login" ? "Welcome back." : "Start your journey."}</h2>
-          <p className="muted">{authMode === "login" ? "Sign in to continue your progress." : "Create one account for mobile and desktop."}</p>
+          <p className="eyebrow">OBSIDIAN ACCOUNT</p>
+          <h2>{authMode === "login" ? "Welcome back." : "Create your account."}</h2>
+          <p className="muted">{authMode === "login" ? "Access your training history." : "Use the same account on web and mobile."}</p>
           <form onSubmit={handleAuth} className="auth-form">
             {authMode === "register" && <label>Display name<input value={displayName} onChange={(e) => setDisplayName(e.target.value)} placeholder="Your name" maxLength={60} /></label>}
             <label>Email address<input type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@example.com" required autoComplete="email" /></label>
@@ -268,7 +307,7 @@ export default function App() {
             <button className="primary full" disabled={busy}>{busy ? "Please wait…" : authMode === "login" ? "Sign in" : "Create account"} <span>↗</span></button>
           </form>
           <p className="switch-auth">{authMode === "login" ? "New to OBSIDIAN?" : "Already have an account?"} <button className="text-button" onClick={() => { setAuthMode(authMode === "login" ? "register" : "login"); setError(""); }}>{authMode === "login" ? "Create an account" : "Sign in"}</button></p>
-          <p className="security-note">Secure account access · Same profile across devices</p>
+          <p className="security-note">One account · Web and mobile</p>
         </div>
       </section>
     </main>
@@ -287,12 +326,12 @@ export default function App() {
       </aside>
 
       <main className="main-content">
-        <header className="topbar"><div><p className="eyebrow">PERSONAL PERFORMANCE</p><h1>{tab}</h1></div><div className="top-actions"><span className="sync-label"><span className="status-dot" /> Account connected</span><button className="icon-button" onClick={() => void loadDashboard()} aria-label="Refresh data">↻</button></div></header>
+        <header className="topbar"><div><p className="eyebrow">TRAINING OVERVIEW</p><h1>{tab}</h1></div><div className="top-actions"><span className="sync-label"><span className="status-dot" /> Account connected</span><button className="icon-button" onClick={() => void loadDashboard()} aria-label="Refresh data">↻</button></div></header>
         <div className="content-wrap">
           {(error || notice) && <div className={error ? "alert error-alert" : "alert notice-alert"}>{error || notice}<button onClick={() => { setError(""); setNotice(""); }}>×</button></div>}
 
           {tab === "Overview" && <>
-            <section className="welcome-row"><div><p className="eyebrow">YOUR CONSISTENCY, COMPOUNDED</p><h2>Good to see you, {user.profile?.displayName || "athlete"}.</h2><p className="muted">A clear view of the work you're putting in.</p></div><div className="date-chip">{new Date().toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" })}</div></section>
+            <section className="welcome-row"><div><p className="eyebrow">WEEKLY SUMMARY</p><h2>Welcome back, {user.profile?.displayName || "athlete"}.</h2><p className="muted">Your recent workouts and activity.</p></div><div className="date-chip">{new Date().toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" })}</div></section>
             <section className="stats-grid">
               <Stat label="SESSIONS · 7 DAYS" value={summary?.sessionsLast7Days ?? "—"} suffix="sessions" detail="Last seven days" />
               <Stat label="LATEST BODY WEIGHT" value={latestWeight ?? "—"} suffix={latestWeight === null ? "" : "kg"} detail={weights[0] ? dateLabel(weights[0].measuredAt) : "No entries yet"} />
@@ -300,33 +339,33 @@ export default function App() {
               <Stat label="TRAINING VOLUME" value={analytics?.weeks.slice(-1)[0]?.totalVolumeKg.toLocaleString() ?? "—"} suffix="kg" detail="Latest logged week" />
             </section>
             <section className="dashboard-grid">
-              <div className="panel large-panel"><div className="panel-heading"><div><p className="eyebrow">THIS WEEK</p><h3>Your training rhythm</h3></div><button className="subtle-button" onClick={() => setTab("Training")}>View plan ↗</button></div>
-                {currentPlan ? <div className="week-list">{[...currentPlan.days].sort((a,b) => a.weekday-b.weekday).map((day) => <div className="week-row" key={day.id}><span className="day-name">{weekDays[day.weekday].slice(0,3)}</span><div className="week-track"><strong>{day.title}</strong><small>{day.exercises.length ? day.exercises.length + " exercises" : "Recovery / run day"}</small></div>{day.exercises.length ? <button className="circle-button" onClick={() => { setTab("Training"); openLogger(day); }}>↗</button> : <span className="rest-pill">REST / RUN</span>}</div>)}</div> : <Empty title="Your training plan starts here" body="Create the OBSIDIAN six-day template, including a Sunday run day, or build a custom plan in the mobile app." action={<button className="primary" onClick={createTemplate} disabled={busy}>Create PPL template ↗</button>} /> }
+              <div className="panel large-panel"><div className="panel-heading"><div><p className="eyebrow">THIS WEEK</p><h3>Weekly schedule</h3></div><button className="subtle-button" onClick={() => setTab("Training")}>View plan ↗</button></div>
+                {currentPlan ? <div className="week-list">{[...currentPlan.days].sort((a,b) => a.weekday-b.weekday).map((day) => <div className="week-row" key={day.id}><span className="day-name">{weekDays[day.weekday].slice(0,3)}</span><div className="week-track"><strong>{day.title}</strong><small>{day.exercises.length ? day.exercises.length + " exercises" : "Recovery / run day"}</small></div>{day.exercises.length ? <button className="circle-button" onClick={() => { setTab("Training"); openLogger(day); }}>↗</button> : <span className="rest-pill">REST / RUN</span>}</div>)}</div> : <Empty title="No training plan yet" body="Set up your six-day Push / Pull / Legs plan. Sunday is reserved for running or recovery." action={<button className="primary" onClick={createTemplate} disabled={busy}>Create PPL template ↗</button>} /> }
               </div>
-              <div className="panel"><div className="panel-heading"><div><p className="eyebrow">RECENT ACTIVITY</p><h3>Latest sessions</h3></div></div>
-                {sessions.length ? <div className="activity-list">{sessions.slice(0,4).map((session) => <div className="activity-row" key={session.id}><span className="activity-icon">↗</span><div><strong>{session.title}</strong><small>{dateLabel(session.startedAt)} · {session.exercises.length} exercises</small></div></div>)}</div> : <p className="muted empty-inline">Your saved sessions will appear here.</p>}
+              <div className="panel"><div className="panel-heading"><div><p className="eyebrow">RECENT WORKOUTS</p><h3>Workout history</h3></div></div>
+                {sessions.length ? <div className="activity-list">{sessions.slice(0,4).map((session) => <div className="activity-row" key={session.id}><span className="activity-icon">↗</span><div><strong>{session.title}</strong><small>{dateLabel(session.startedAt)} · {session.exercises.length} exercises</small></div></div>)}</div> : <p className="muted empty-inline">Completed workouts will appear here.</p>}
               </div>
             </section>
           </>}
 
-          {tab === "Training" && <section className="panel"><div className="panel-heading"><div><p className="eyebrow">PROGRAMMING</p><h3>Your weekly plan</h3><p className="muted">A flexible structure — change it as your training evolves.</p></div>{!currentPlan && <button className="primary" onClick={createTemplate} disabled={busy}>Create PPL template ↗</button>}</div>
+          {tab === "Training" && <section className="panel"><div className="panel-heading"><div><p className="eyebrow">PROGRAMMING</p><h3>Your weekly plan</h3><p className="muted">Your scheduled sessions for the week.</p></div>{!currentPlan && <button className="primary" onClick={createTemplate} disabled={busy}>Create PPL template ↗</button>}</div>
             {currentPlan ? <div className="training-grid">{[...currentPlan.days].sort((a,b) => a.weekday-b.weekday).map((day) => <article className="day-card" key={day.id}><div className="day-card-top"><span>{weekDays[day.weekday]}</span><span className="day-count">{day.exercises.length ? day.exercises.length + " movements" : "Recovery"}</span></div><h3>{day.title}</h3>{day.exercises.length ? <div className="exercise-list">{day.exercises.map((item) => <div className="exercise-row" key={item.id}><span>{item.exercise.name}</span><small>{item.targetSets} × {item.repMin}–{item.repMax}</small></div>)}</div> : <p className="muted">Keep the day easy. Walk, run or recover.</p>}{day.exercises.length > 0 && <button className="outline full" onClick={() => openLogger(day)}>Log this workout ↗</button>}</article>)}</div> : <Empty title="No plan yet" body="Create a ready-made six-day Push / Pull / Legs template with Sunday reserved for running." action={<button className="primary" onClick={createTemplate} disabled={busy}>Create plan ↗</button>} />}
           </section>}
 
-          {tab === "Progress" && <div className="progress-layout"><section className="panel"><div className="panel-heading"><div><p className="eyebrow">TRAINING LOAD</p><h3>Weekly volume</h3><p className="muted">Completed sets × reps × weight, from your saved sessions.</p></div></div>{analytics?.weeks.length ? <div className="chart">{analytics.weeks.slice(-12).map((week) => <div className="bar-column" key={week.weekStart}><div className="bar-value">{Math.round(week.totalVolumeKg / 100) / 10}t</div><div className="bar-track"><div className="bar-fill" style={{ height: Math.max(4, (week.totalVolumeKg / maxVolume) * 100) + "%" }} /></div><small>{dateLabel(week.weekStart)}</small></div>)}</div> : <p className="muted empty-inline">Log completed sets to build your training chart.</p>}</section>
-            <section className="panel"><div className="panel-heading"><div><p className="eyebrow">STRENGTH MARKERS</p><h3>Estimated records</h3><p className="muted">Training estimates, not tested one-rep maxes.</p></div></div>{analytics?.personalRecords.length ? <div className="record-list">{analytics.personalRecords.slice(0,8).map((record) => <div className="record-row" key={record.exerciseSlug}><div><strong>{record.exerciseName}</strong><small>{record.reps} reps · {dateLabel(record.date)}</small></div><b>{record.bestEstimated1RmKg} <small>kg est.</small></b></div>)}</div> : <p className="muted empty-inline">Your estimated records will appear after you log weighted sets.</p>}</section>
+          {tab === "Progress" && <div className="progress-layout"><section className="panel"><div className="panel-heading"><div><p className="eyebrow">WEEKLY VOLUME</p><h3>Training volume</h3><p className="muted">Volume calculated from your completed sets.</p></div></div>{analytics?.weeks.length ? <div className="chart">{analytics.weeks.slice(-12).map((week) => <div className="bar-column" key={week.weekStart}><div className="bar-value">{Math.round(week.totalVolumeKg / 100) / 10}t</div><div className="bar-track"><div className="bar-fill" style={{ height: Math.max(4, (week.totalVolumeKg / maxVolume) * 100) + "%" }} /></div><small>{dateLabel(week.weekStart)}</small></div>)}</div> : <p className="muted empty-inline">Log completed sets to build your training chart.</p>}</section>
+            <section className="panel"><div className="panel-heading"><div><p className="eyebrow">PERSONAL RECORDS</p><h3>Strength estimates</h3><p className="muted">Estimates based on your logged sets.</p></div></div>{analytics?.personalRecords.length ? <div className="record-list">{analytics.personalRecords.slice(0,8).map((record) => <div className="record-row" key={record.exerciseSlug}><div><strong>{record.exerciseName}</strong><small>{record.reps} reps · {dateLabel(record.date)}</small></div><b>{record.bestEstimated1RmKg} <small>kg est.</small></b></div>)}</div> : <p className="muted empty-inline">Your estimated records will appear after you log weighted sets.</p>}</section>
             <section className="panel"><div className="panel-heading"><div><p className="eyebrow">SESSION HISTORY</p><h3>Recent workouts</h3></div></div>{sessions.length ? <div className="record-list">{sessions.slice(0,10).map((session) => <div className="record-row" key={session.id}><div><strong>{session.title}</strong><small>{dateLabel(session.startedAt)} · {session.exercises.length} exercises</small></div><b>{session.exercises.reduce((total, item) => total + item.sets.filter((set) => set.completed).length, 0)} <small>sets</small></b></div>)}</div> : <p className="muted empty-inline">No saved sessions yet.</p>}</section></div>}
 
-          {tab === "Body & hydration" && <div className="body-grid"><section className="panel"><p className="eyebrow">BODY WEIGHT</p><h3>Track the trend, not a single day.</h3><form className="inline-form" onSubmit={addWeight}><label>Weight (kg)<input type="number" min="20" max="400" step="0.1" value={weightInput} onChange={(e) => setWeightInput(e.target.value)} placeholder="e.g. 80.0" required /></label><button className="primary">Save entry ↗</button></form><div className="record-list">{weights.slice(0,12).map((entry) => <div className="record-row" key={entry.id}><span>{dateLabel(entry.measuredAt)}</span><strong>{entry.weightKg} kg</strong></div>)}</div>{!weights.length && <p className="muted empty-inline">Your body-weight history will appear here.</p>}</section>
-            <section className="panel hydration-panel"><p className="eyebrow">HYDRATION</p><h3>Small sips. Better consistency.</h3><div className="water-total"><strong>{(water.totalMl / 1000).toFixed(2)}</strong><span>litres logged today</span></div><div className="water-meter"><span style={{ width: Math.min(100, water.totalMl / 3000 * 100) + "%" }} /></div><p className="muted">3.0 L is shown as a visual reference, not a medical or personalized target.</p><div className="water-actions"><button className="outline" onClick={() => void addWater(250)}>+ 250 ml</button><button className="outline" onClick={() => void addWater(500)}>+ 500 ml</button><button className="outline" onClick={() => void addWater(750)}>+ 750 ml</button></div><div className="record-list">{water.data.slice(-6).reverse().map((entry) => <div className="record-row" key={entry.id}><span>{new Date(entry.loggedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</span><strong>{entry.amountMl} ml</strong></div>)}</div></section></div>}
+          {tab === "Body & hydration" && <div className="body-grid"><section className="panel"><p className="eyebrow">BODY WEIGHT</p><h3>Your recorded weigh-ins.</h3><form className="inline-form" onSubmit={addWeight}><label>Weight (kg)<input type="number" min="20" max="400" step="0.1" value={weightInput} onChange={(e) => setWeightInput(e.target.value)} placeholder="e.g. 80.0" required /></label><button className="primary">Save entry ↗</button></form><div className="record-list">{weights.slice(0,12).map((entry) => <div className="record-row" key={entry.id}><span>{dateLabel(entry.measuredAt)}</span><strong>{entry.weightKg} kg</strong></div>)}</div>{!weights.length && <p className="muted empty-inline">Your body-weight history will appear here.</p>}</section>
+            <section className="panel hydration-panel"><p className="eyebrow">HYDRATION</p><h3>Water intake today.</h3><div className="water-total"><strong>{(water.totalMl / 1000).toFixed(2)}</strong><span>litres logged today</span></div><div className="water-meter"><span style={{ width: Math.min(100, water.totalMl / 3000 * 100) + "%" }} /></div><p className="muted">The bar uses 3.0 L as a reference point.</p><div className="water-actions"><button className="outline" onClick={() => void addWater(250)}>+ 250 ml</button><button className="outline" onClick={() => void addWater(500)}>+ 500 ml</button><button className="outline" onClick={() => void addWater(750)}>+ 750 ml</button></div><div className="record-list">{water.data.slice(-6).reverse().map((entry) => <div className="record-row" key={entry.id}><span>{new Date(entry.loggedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</span><strong>{entry.amountMl} ml</strong></div>)}</div></section></div>}
 
-          {tab === "Running" && <section className="panel running-panel"><div><p className="eyebrow">RUN · STRAVA</p><h3>Your runs, alongside your training.</h3><p className="muted">Connect your Strava account to import running activity into OBSIDIAN. Your Strava credentials stay with Strava; OBSIDIAN uses the authorized connection.</p></div><div className="strava-controls"><span className={stravaConnected ? "connected-pill" : "rest-pill"}>{stravaConnected ? "Connected" : "Not connected"}</span>{stravaConnected ? <button className="primary" onClick={syncStrava} disabled={busy}>Sync activities ↻</button> : <button className="primary" onClick={connectStrava}>Connect Strava ↗</button>}</div>{activities.length ? <div className="activity-cards">{activities.map((activity) => <article className="run-card" key={activity.id}><p className="eyebrow">{activity.sportType || "RUN"} · {dateLabel(activity.startDate)}</p><h3>{activity.name}</h3><div className="run-stats"><span><b>{(activity.distanceMeters / 1000).toFixed(2)}</b><small>km</small></span><span><b>{formatDuration(activity.movingTimeSeconds)}</b><small>moving</small></span><span><b>{Math.round(activity.totalElevationGainM || 0)}</b><small>m climb</small></span></div></article>)}</div> : <p className="muted empty-inline">No imported activities yet. Connect Strava and sync to see your runs here.</p>}</section>}
+          {tab === "Running" && <section className="panel running-panel"><div><p className="eyebrow">RUNNING · STRAVA</p><h3>Your imported running activity.</h3><p className="muted">Connect Strava to import your runs into OBSIDIAN. Only activity covered by your authorization is accessed.</p></div><div className="strava-controls"><span className={stravaConnected ? "connected-pill" : "rest-pill"}>{stravaConnected ? "Connected" : "Not connected"}</span>{stravaConnected ? <button className="primary" onClick={syncStrava} disabled={busy}>Sync activities ↻</button> : <button className="primary" onClick={connectStrava}>Connect Strava ↗</button>}</div>{activities.length ? <div className="activity-cards">{activities.map((activity) => <article className="run-card" key={activity.id}><p className="eyebrow">{activity.sportType || "RUN"} · {dateLabel(activity.startDate)}</p><h3>{activity.name}</h3><div className="run-stats"><span><b>{(activity.distanceMeters / 1000).toFixed(2)}</b><small>km</small></span><span><b>{formatDuration(activity.movingTimeSeconds)}</b><small>moving</small></span><span><b>{Math.round(activity.totalElevationGainM || 0)}</b><small>m climb</small></span></div></article>)}</div> : <p className="muted empty-inline">No imported activities yet. Connect Strava and sync to see your runs here.</p>}</section>}
 
-          <footer className="footer-note">OBSIDIAN WEB · Your phone and desktop share the same account data.</footer>
+          <footer className="footer-note">OBSIDIAN · TRAINING HISTORY</footer>
         </div>
       </main>
 
-      {selectedDay && <div className="modal-backdrop" role="presentation" onClick={() => setSelectedDay(null)}><section className="log-modal" role="dialog" aria-modal="true" aria-label="Log workout" onClick={(e) => e.stopPropagation()}><div className="panel-heading"><div><p className="eyebrow">WORKOUT LOG</p><h3>{selectedDay.title}</h3><p className="muted">Add the weight and reps you completed for each movement.</p></div><button className="icon-button" onClick={() => setSelectedDay(null)}>×</button></div><form onSubmit={saveWorkout}><div className="log-list">{selectedDay.exercises.map((item) => <div className="log-row" key={item.id}><div><strong>{item.exercise.name}</strong><small>Target {item.targetSets} sets · {item.repMin}–{item.repMax} reps</small></div><label>Reps<input type="number" min="1" max="100" value={logValues[item.exercise.slug]?.reps || ""} onChange={(e) => setLogValues((old) => ({ ...old, [item.exercise.slug]: { ...old[item.exercise.slug], reps: e.target.value } }))} /></label><label>kg<input type="number" min="0" max="1000" step="0.5" placeholder="0" value={logValues[item.exercise.slug]?.weight || ""} onChange={(e) => setLogValues((old) => ({ ...old, [item.exercise.slug]: { ...old[item.exercise.slug], weight: e.target.value } }))} /></label></div>)}</div><div className="modal-actions"><button className="outline" type="button" onClick={() => setSelectedDay(null)}>Cancel</button><button className="primary" disabled={busy}>{busy ? "Saving…" : "Save workout ↗"}</button></div></form><p className="muted modal-note">This quick web logger records one completed set per movement. Use the mobile workout mode for detailed multi-set tracking.</p></section></div>}
+      {selectedDay && <div className="modal-backdrop" role="presentation" onClick={() => setSelectedDay(null)}><section className="log-modal" role="dialog" aria-modal="true" aria-label="Log workout" onClick={(e) => e.stopPropagation()}><div className="panel-heading"><div><p className="eyebrow">SESSION ENTRY</p><h3>{selectedDay.title}</h3><p className="muted">Record your reps and working weight for each exercise.</p></div><button className="icon-button" onClick={() => setSelectedDay(null)}>×</button></div><div className="load-guidance"><strong>How to enter weight</strong><span>Dumbbells: one dumbbell · Barbells: bar + plates · Machines: stack setting</span></div><form onSubmit={saveWorkout}><div className="log-list">{selectedDay.exercises.map((item) => { const guidance = getExerciseLogGuidance(item.exercise); return <div className="log-row" key={item.id}><div className="log-exercise"><strong>{item.exercise.name}</strong><small>{item.targetSets} sets · {item.repMin}–{item.repMax} {guidance.repsLabel.toLowerCase()}</small></div><label><span className="field-label">{guidance.repsLabel}</span><input type="number" min="1" max="3600" value={logValues[item.exercise.slug]?.reps || ""} onChange={(e) => setLogValues((old) => ({ ...old, [item.exercise.slug]: { ...old[item.exercise.slug], reps: e.target.value } }))} /></label><label><span className="field-label">{guidance.loadLabel}</span><input type="number" min="0" max="1000" step="0.5" placeholder="0" value={logValues[item.exercise.slug]?.weight || ""} onChange={(e) => setLogValues((old) => ({ ...old, [item.exercise.slug]: { ...old[item.exercise.slug], weight: e.target.value } }))} /><small className="field-hint">{guidance.loadHint}</small></label></div>; })}</div><div className="modal-actions"><button className="outline" type="button" onClick={() => setSelectedDay(null)}>Cancel</button><button className="primary" disabled={busy}>{busy ? "Saving…" : "Save session"}</button></div></form><p className="muted modal-note">This web form records one working set per exercise. Use the mobile workout screen to log every set separately.</p></section></div>}
     </div>
   );
 }
