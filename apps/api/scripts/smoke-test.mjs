@@ -271,10 +271,22 @@ async function main() {
     throw new Error("Metrics summary did not include the recorded workout and body weight.");
   }
 
+  for (const range of ["7", "30", "90", "all"]) {
+    const analytics = await request(`/api/v1/metrics/analytics?range=${range}`, { token: accessToken });
+    if (analytics.data.range !== range || analytics.data.totalSessions !== 1 || !Array.isArray(analytics.data.weeks)) {
+      throw new Error(`Analytics range ${range} did not return the authenticated user's completed workout data.`);
+    }
+  }
+  await expectStatus("/api/v1/metrics/analytics?range=365", 400, { token: accessToken });
+  const otherAnalytics = await request("/api/v1/metrics/analytics?range=all", { token: otherAccount.data.accessToken });
+  if (otherAnalytics.data.totalSessions !== 0) {
+    throw new Error("Cross-account analytics isolation failed: another account saw a workout session.");
+  }
+
   await request("/api/v1/auth/logout", { method: "POST", body: { refreshToken } });
   await expectStatus("/api/v1/auth/refresh", 401, { method: "POST", body: { refreshToken } });
 
-  console.log("OBSIDIAN API smoke tests passed: auth and refresh rotation, profile authorization, catalogue and plans, plan validation, concurrent idempotent workout creation, cross-account isolation, duplicate-set rejection, multi-set persistence, history, workout completion and metrics.");
+  console.log("OBSIDIAN API smoke tests passed: auth and refresh rotation, profile authorization, catalogue and plans, plan validation, concurrent idempotent workout creation, cross-account isolation, duplicate-set rejection, multi-set persistence, history, workout completion, metrics, and 7/30/90/all-time analytics.");
 }
 
 main().catch((error) => {

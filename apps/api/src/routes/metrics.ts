@@ -82,9 +82,25 @@ metricsRouter.get("/summary", requireAuth, async (req, res) => {
 
 
 metricsRouter.get("/analytics", requireAuth, async (req, res) => {
-  const since = new Date(Date.now() - 84 * 24 * 60 * 60 * 1000);
+  const requestedRange = req.query.range;
+  const allowedRanges = z.enum(["7", "30", "90", "all"]);
+  let range: "7" | "30" | "90" | "all" | "84" = "84";
+  if (requestedRange !== undefined) {
+    const parsedRange = allowedRanges.safeParse(requestedRange);
+    if (!parsedRange.success) {
+      res.status(400).json({ error: "Invalid analytics range", allowed: ["7", "30", "90", "all"] });
+      return;
+    }
+    range = parsedRange.data;
+  }
+  const days = range === "all" ? null : Number(range);
+  const since = days === null ? null : new Date(Date.now() - days * 24 * 60 * 60 * 1000);
   const sessions = await prisma.workoutSession.findMany({
-    where: { userId: req.userId!, startedAt: { gte: since }, finishedAt: { not: null } },
+    where: {
+      userId: req.userId!,
+      ...(since ? { startedAt: { gte: since } } : {}),
+      finishedAt: { not: null },
+    },
     orderBy: { startedAt: "asc" },
     select: {
       startedAt: true,
@@ -150,6 +166,7 @@ metricsRouter.get("/analytics", requireAuth, async (req, res) => {
   }
 
   res.json({
+    range,
     weeks: [...weekly.values()].sort((a, b) => a.weekStart.localeCompare(b.weekStart)),
     personalRecords: [...records.values()].sort((a, b) => b.bestEstimated1RmKg - a.bestEstimated1RmKg),
     totalSessions: sessions.length,

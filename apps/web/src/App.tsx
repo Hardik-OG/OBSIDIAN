@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 import {
   ACCESS_KEY,
@@ -21,7 +21,8 @@ type PlanExercise = { id: string; targetSets: number; repMin: number; repMax: nu
 type PlanDay = { id: string; weekday: number; title: string; exercises: PlanExercise[] };
 type Plan = { id: string; name: string; days: PlanDay[] };
 type WeekMetric = { weekStart: string; totalVolumeKg: number; workingSets: number; sessions: number };
-type Analytics = { weeks: WeekMetric[]; personalRecords: { exerciseSlug: string; exerciseName: string; bestWeightKg: number; bestEstimated1RmKg: number; reps: number; date: string }[]; totalSessions: number };
+type Analytics = { range: string; weeks: WeekMetric[]; personalRecords: { exerciseSlug: string; exerciseName: string; bestWeightKg: number; bestEstimated1RmKg: number; reps: number; date: string }[]; totalSessions: number };
+type AnalyticsRange = "7" | "30" | "90" | "all";
 type Session = { id: string; title: string; startedAt: string; finishedAt?: string | null; exercises: { exercise: Exercise; sets: { reps?: number | null; weightKg?: number | null; completed: boolean }[] }[] };
 type Summary = { sessionsLast7Days: number; latestWeightKg: number | null; waterMlLast7Days: number };
 type WeightEntry = { id: string; weightKg: number; measuredAt: string };
@@ -90,6 +91,10 @@ export default function App() {
   const [planBuilderOpen, setPlanBuilderOpen] = useState(false);
   const [sessions, setSessions] = useState<Session[]>([]);
   const [analytics, setAnalytics] = useState<Analytics | null>(null);
+  const [analyticsRange, setAnalyticsRange] = useState<AnalyticsRange>("90");
+  const [analyticsLoading, setAnalyticsLoading] = useState(false);
+  const [analyticsError, setAnalyticsError] = useState("");
+  const analyticsRequestSequence = useRef(0);
   const [summary, setSummary] = useState<Summary | null>(null);
   const [weights, setWeights] = useState<WeightEntry[]>([]);
   const [water, setWater] = useState<WaterData>({ totalMl: 0, data: [] });
@@ -103,23 +108,31 @@ export default function App() {
 
   const loadDashboard = useCallback(async () => {
     setError("");
+    const analyticsRequestId = ++analyticsRequestSequence.current;
+    setAnalyticsLoading(true);
     const results = await Promise.allSettled([
       request<{ data: Plan[] }>("/api/v1/plans/"),
       request<{ data: Session[] }>("/api/v1/workout-sessions/recent"),
-      request<Analytics>("/api/v1/metrics/analytics"),
+      request<Analytics>(`/api/v1/metrics/analytics?range=${analyticsRange}`),
       request<Summary>("/api/v1/metrics/summary"),
       request<{ data: WeightEntry[] }>("/api/v1/metrics/body-weight"),
       request<WaterData>("/api/v1/metrics/hydration/today"),
     ]);
     if (results[0].status === "fulfilled") setPlans(results[0].value.data);
     if (results[1].status === "fulfilled") setSessions(results[1].value.data);
-    if (results[2].status === "fulfilled") setAnalytics(results[2].value);
+    if (analyticsRequestId === analyticsRequestSequence.current) {
+      if (results[2].status === "fulfilled") {
+        setAnalytics(results[2].value);
+        setAnalyticsError("");
+      } else setAnalyticsError("Progress data could not be loaded. Retry the request.");
+      setAnalyticsLoading(false);
+    }
     if (results[3].status === "fulfilled") setSummary(results[3].value);
     if (results[4].status === "fulfilled") setWeights(results[4].value.data);
     if (results[5].status === "fulfilled") setWater(results[5].value);
     const failed = results.filter((result) => result.status === "rejected");
     if (failed.length === results.length) setError("Unable to reach the OBSIDIAN API. Check the API URL and server status.");
-  }, []);
+  }, [analyticsRange]);
 
   useEffect(() => {
     setAuthExpiredHandler(() => {
@@ -439,9 +452,9 @@ export default function App() {
             </section>
             <section className="progress-summary">
               <article className="progress-metric">
-                <span>SESSIONS TRACKED</span>
+                <span>SESSIONS IN RANGE</span>
                 <strong>{analytics?.totalSessions ?? sessions.length}</strong>
-                <small>Completed workouts</small>
+                <small>{analyticsRange === "all" ? "All completed workouts" : `Last ${analyticsRange} days`}</small>
               </article>
               <article className="progress-metric">
                 <span>LATEST WEEK VOLUME</span>
@@ -454,11 +467,21 @@ export default function App() {
                 <small>Estimated one-rep maxes</small>
               </article>
             </section>
+            <div className="analytics-range" role="group" aria-label="Progress date range">
+              <span>SHOW</span>
+              {([{ value: "7", label: "7 days" }, { value: "30", label: "30 days" }, { value: "90", label: "90 days" }, { value: "all", label: "All time" }] as const).map((option) => <button key={option.value} type="button" className={analyticsRange === option.value ? "range-button active" : "range-button"} aria-pressed={analyticsRange === option.value} onClick={() => {
+                if (analyticsRange === option.value) return;
+                setAnalytics(null);
+                setAnalyticsRange(option.value);
+              }}>{option.label}</button>)}
+              {analyticsLoading ? <span className="range-loading" role="status">Updating…</span> : null}
+            </div>
+            {analyticsError ? <div className="alert error-alert" role="alert">{analyticsError}<button type="button" onClick={() => void loadDashboard()} aria-label="Retry progress analytics">Retry ↻</button></div> : null}
             <div className="progress-layout">
               <section className="panel progress-volume-panel">
                 <div className="panel-heading">
                   <div>
-                    <p className="eyebrow">LAST 12 WEEKS</p>
+                    <p className="eyebrow">{analyticsRange === "all" ? "ALL-TIME HISTORY" : `LAST ${analyticsRange} DAYS`}</p>
                     <h3>Training volume</h3>
                     <p className="muted">Total weight moved in your completed working sets.</p>
                   </div>
