@@ -1,8 +1,9 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
-  ActivityIndicator, SafeAreaView, ScrollView, StatusBar, StyleSheet,
+  ActivityIndicator, ScrollView, StatusBar, StyleSheet,
   Text, TextInput, TouchableOpacity, View,
 } from "react-native";
+import { SafeAreaView } from "react-native-safe-area-context";
 import { ApiError, apiRequest } from "../lib/api";
 
 const colors = { bg: "#090A0B", panel: "#17191C", panel2: "#202328", line: "#30343A", gold: "#BFA477", ivory: "#F2F0EA", muted: "#96999F" };

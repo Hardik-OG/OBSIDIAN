@@ -212,23 +212,34 @@ model StravaOAuthState {
 model StravaActivity {
   id                    String   @id @default(cuid())
   userId                String
-  connectionId          String
+  connectionId          String?
   stravaActivityId      String
-  name                  String
+  name                  String?
   sportType             String?
-  startDate             DateTime
-  distanceMeters        Float
-  movingTimeSeconds     Int
-  elapsedTimeSeconds    Int
+  startDate             DateTime?
+  distanceMeters        Float?
+  movingTimeSeconds     Int?
+  elapsedTimeSeconds    Int?
   averageSpeedMps       Float?
   maxSpeedMps           Float?
   totalElevationGainM   Float?
   averageHeartrateBpm   Float?
   maxHeartrateBpm       Float?
   caloriesKcal          Float?
+  source                StravaActivitySource @default(STRAVA_API)
+  sourceUrl             String?
+  routePoints           Json?
+  imageData             Bytes?
+  imageMimeType         String?
   importedAt            DateTime @default(now())
   user                  User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  connection            StravaConnection @relation(fields: [connectionId], references: [id], onDelete: Cascade)
+  connection            StravaConnection? @relation(fields: [connectionId], references: [id], onDelete: SetNull)
   @@unique([userId, stravaActivityId])
   @@index([userId, startDate])
+}
+
+enum StravaActivitySource {
+  STRAVA_API
+  STRAVA_SHARE
+  ACTIVITY_FILE
 }

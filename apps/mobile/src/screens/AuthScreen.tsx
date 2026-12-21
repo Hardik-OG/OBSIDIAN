@@ -1,8 +1,9 @@
 import React, { useEffect, useRef, useState } from "react";
 import {
-  ActivityIndicator, KeyboardAvoidingView, Platform, SafeAreaView, ScrollView,
+  ActivityIndicator, Image, KeyboardAvoidingView, Platform, ScrollView,
   StatusBar, StyleSheet, Text, TextInput, TouchableOpacity, View,
 } from "react-native";
+import { SafeAreaView } from "react-native-safe-area-context";
 import * as AppleAuthentication from "expo-apple-authentication";
 import GoogleSignInButton from "../components/GoogleSignInButton";
 import { ApiError, type AuthUser, registerAccount, signIn, signInWithProvider } from "../lib/api";
@@ -104,11 +105,7 @@ export default function AuthScreen({ onAuthenticated }: Props) {
       <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === "ios" ? "padding" : undefined}>
         <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
           <View style={styles.brandRow}>
-            <View style={styles.mark}><Text style={styles.markText}>◇</Text></View>
-            <View>
-              <Text style={styles.brand}>OBSIDIAN</Text>
-              <Text style={styles.brandSub}>PERSONAL PERFORMANCE SYSTEM</Text>
-            </View>
+            <Image source={require("../../assets/branding/obsidian-master.png")} accessibilityLabel="OBSIDIAN" resizeMode="contain" style={styles.brandImage} />
           </View>
           <View style={styles.intro}>
             <Text style={styles.eyebrow}>YOUR TRAINING. YOUR PROGRESS.</Text>
@@ -187,11 +184,8 @@ const styles = StyleSheet.create({
   safe: { flex: 1, backgroundColor: colors.bg },
   flex: { flex: 1 },
   content: { flexGrow: 1, padding: 24, paddingTop: 34, paddingBottom: 44, justifyContent: "center", gap: 17 },
-  brandRow: { flexDirection: "row", alignItems: "center", gap: 12 },
-  mark: { width: 38, height: 38, borderWidth: 1, borderColor: colors.gold, alignItems: "center", justifyContent: "center", transform: [{ rotate: "45deg" }] },
-  markText: { color: colors.gold, fontSize: 25, transform: [{ rotate: "-45deg" }] },
-  brand: { color: colors.ivory, fontSize: 16, fontWeight: "800", letterSpacing: 3 },
-  brandSub: { color: colors.muted, fontSize: 7, letterSpacing: 1.3, marginTop: 4 },
+  brandRow: { flexDirection: "row", alignItems: "center" },
+  brandImage: { width: 118, height: 118, marginLeft: -10 },
   intro: { gap: 9, marginTop: 24, marginBottom: 8 },
   eyebrow: { color: colors.gold, fontSize: 9, fontWeight: "700", letterSpacing: 1.8 },
   title: { color: colors.ivory, fontSize: 34, lineHeight: 40, fontWeight: "700" },

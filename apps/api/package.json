@@ -7,6 +7,8 @@
     "start": "node dist/server.js",
     "build": "tsc",
     "test:strava": "node --test scripts/test-strava.mjs",
+    "test:activity-import": "node --test scripts/test-activity-import-parser.mjs scripts/test-activity-import.mjs",
+    "test:activity-import:unit": "node --test scripts/test-activity-import-parser.mjs",
     "typecheck": "tsc --noEmit",
     "db:generate": "prisma generate --schema prisma/schema.prisma",
     "db:migrate": "prisma migrate dev --schema prisma/schema.prisma",
@@ -16,23 +18,27 @@
     "db:push": "prisma db push --schema prisma/schema.prisma"
   },
   "dependencies": {
+    "@garmin/fitsdk": "^21.223.0",
+    "@prisma/client": "^6.19.0",
+    "bcryptjs": "^3.0.2",
     "cors": "^2.8.5",
     "dotenv": "^16.4.7",
     "express": "^5.1.0",
-    "zod": "^4.1.0",
-    "@prisma/client": "^6.19.0",
-    "bcryptjs": "^3.0.2",
     "express-rate-limit": "^8.1.0",
+    "fast-xml-parser": "^5.12.1",
+    "jose": "^6.1.0",
     "jsonwebtoken": "^9.0.2",
-    "jose": "^6.1.0"
+    "multer": "^2.5.0",
+    "zod": "^4.1.0"
   },
   "devDependencies": {
     "@types/cors": "^2.8.17",
     "@types/express": "^5.0.3",
-    "@types/node": "^22.15.30",
-    "tsx": "^4.20.3",
-    "typescript": "~5.9.2",
     "@types/jsonwebtoken": "^9.0.10",
-    "prisma": "^6.19.0"
+    "@types/multer": "^2.3.0",
+    "@types/node": "^22.15.30",
+    "prisma": "^6.19.0",
+    "tsx": "^4.20.3",
+    "typescript": "~5.9.2"
   }
 }

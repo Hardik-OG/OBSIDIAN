@@ -1,5 +1,9 @@
 import React, { useEffect, useState } from "react";
+import * as FileSystem from "expo-file-system/legacy";
+import { useShareIntent } from "expo-share-intent";
 import AuthScreen from "./src/screens/AuthScreen";
+import ActivityImportScreen, { type SharedActivity, type SharedActivityFile } from "./src/screens/ActivityImportScreen";
+import { classifySharedFiles, resolveSharedFileSource } from "./src/lib/activity-share";
 import PlanBuilderScreen from "./src/screens/PlanBuilderScreen";
 import ProfileOnboardingScreen from "./src/screens/ProfileOnboardingScreen";
 import StravaScreen from "./src/screens/StravaScreen";
@@ -7,9 +11,10 @@ import TrainingScreen from "./src/screens/TrainingScreen";
 import { ApiError, type AuthUser, apiRequest, restoreSession, signOut } from "./src/lib/api";
 import type { WorkoutSession } from "./src/lib/workout-plan";
 import {
-  SafeAreaView, ScrollView, StatusBar, StyleSheet, Text, TextInput, TouchableOpacity,
+  Image, ScrollView, StatusBar, StyleSheet, Text, TextInput, TouchableOpacity,
   View,
 } from "react-native";
+import { SafeAreaView } from "react-native-safe-area-context";
 
 type Tab = "Today" | "Plan" | "Run" | "Progress" | "Profile";
 const palette = {
@@ -22,11 +27,12 @@ function Action({ label, onPress, secondary = false }: { label: string; onPress:
     <Text style={[styles.actionText, secondary && styles.secondaryActionText]}>{label}</Text>
   </TouchableOpacity>;
 }
-function Brand() {
-  return <View style={styles.brandRow}><View style={styles.mark}><Text style={styles.markText}>◇</Text></View><View><Text style={styles.brand}>OBSIDIAN</Text><Text style={styles.brandSub}>PERSONAL PERFORMANCE SYSTEM</Text></View></View>;
+function Brand({ large = false }: { large?: boolean }) {
+  return <Image source={require("./assets/branding/obsidian-master.png")} accessibilityLabel="OBSIDIAN" resizeMode="contain" style={[styles.brandImage, large && styles.brandImageLarge]} />;
 }
 
 export default function App() {
+  const { hasShareIntent, isReady: shareReady, shareIntent, resetShareIntent, error: shareError } = useShareIntent();
   const [tab, setTab] = useState<Tab>("Today");
   const [workoutOpen, setWorkoutOpen] = useState(false);
   const [water, setWater] = useState(0);
@@ -41,6 +47,8 @@ export default function App() {
   const [recentSessions, setRecentSessions] = useState<WorkoutSession[]>([]);
   const [recentLoading, setRecentLoading] = useState(false);
   const [recentError, setRecentError] = useState("");
+  const [sharedActivity, setSharedActivity] = useState<SharedActivity | null>(null);
+  const [activityRefreshSignal, setActivityRefreshSignal] = useState(0);
 
   useEffect(() => {
     let active = true;
@@ -50,6 +58,54 @@ export default function App() {
       .finally(() => { if (active) setBootstrapping(false); });
     return () => { active = false; };
   }, []);
+
+  useEffect(() => {
+    if (!shareReady || (!hasShareIntent && !shareError)) return;
+    let active = true;
+    const copySharedFile = async (file: NonNullable<typeof shareIntent.files>[number], ordinal: number): Promise<SharedActivityFile> => {
+      const platformFile = file as typeof file & { filePath?: string; contentUri?: string };
+      const fileName = (file.fileName || `shared-${ordinal}`).replace(/[\\/:*?\"<>|]/g, "_").slice(0, 100);
+      const limit = file.mimeType?.toLowerCase().startsWith("image/") ? 1024 * 1024 : 10 * 1024 * 1024;
+      if (file.size !== null && file.size > limit) {
+        throw new Error(limit === 1024 * 1024 ? "Activity images must be 1 MB or smaller." : "Activity files must be 10 MB or smaller.");
+      }
+      const sourceUri = resolveSharedFileSource(platformFile);
+      if (!sourceUri) throw new Error("A shared file could not be opened. Share the exported activity file again.");
+      const extension = fileName.includes(".") ? fileName.split(".").pop() : "bin";
+      const cacheDirectory = FileSystem.cacheDirectory;
+      if (!cacheDirectory) throw new Error("The app could not create a temporary copy of the shared file.");
+      const destination = `${cacheDirectory}obsidian-share-${Date.now()}-${ordinal}.${extension}`;
+      await FileSystem.copyAsync({ from: sourceUri, to: destination });
+      const info = await FileSystem.getInfoAsync(destination);
+      if (!info.exists || (info.size !== undefined && info.size > limit)) {
+        await FileSystem.deleteAsync(destination, { idempotent: true }).catch(() => undefined);
+        throw new Error(limit === 1024 * 1024 ? "Activity images must be 1 MB or smaller." : "Activity files must be 10 MB or smaller.");
+      }
+      return { uri: destination, fileName, mimeType: file.mimeType || "application/octet-stream", size: info.size ?? file.size };
+    };
+    void (async () => {
+      const text = shareIntent.webUrl || shareIntent.text || shareIntent.meta?.title || "";
+      const files = shareIntent.files ?? [];
+      let track: SharedActivityFile | null = null;
+      let image: SharedActivityFile | null = null;
+      let failure = shareError || "";
+      try {
+        if (shareError) throw new Error(shareError);
+        const selection = classifySharedFiles(files);
+        if (selection.error) throw new Error(selection.error);
+        if (selection.track) track = await copySharedFile(selection.track as NonNullable<typeof shareIntent.files>[number], 0);
+        if (selection.image) image = await copySharedFile(selection.image as NonNullable<typeof shareIntent.files>[number], 1);
+        if (!track && !text) failure = "Share a Strava activity link or an exported GPX, TCX, or FIT file. An image can be attached to either.";
+      } catch (cause) {
+        failure = cause instanceof Error ? cause.message : "The shared activity could not be opened.";
+      }
+      if (!active) return;
+      setSharedActivity({ text, track, image, ...(failure ? { error: failure } : {}) });
+      setTab("Run");
+      resetShareIntent();
+    })();
+    return () => { active = false; };
+  }, [hasShareIntent, shareReady, shareIntent, shareError, resetShareIntent]);
 
   useEffect(() => {
     if (!user) return;
@@ -115,6 +171,15 @@ export default function App() {
     setWeightStatus("");
     setRecentSessions([]);
     setRecentError("");
+    setSharedActivity(null);
+  };
+  const clearSharedActivity = () => {
+    for (const file of [sharedActivity?.track, sharedActivity?.image]) {
+      if (file?.uri && FileSystem.cacheDirectory && file.uri.startsWith(FileSystem.cacheDirectory)) {
+        void FileSystem.deleteAsync(file.uri, { idempotent: true }).catch(() => undefined);
+      }
+    }
+    setSharedActivity(null);
   };
   const handleSessionSaved = (session: WorkoutSession) => {
     setRecentSessions((current) => [session, ...current.filter((item) => item.id !== session.id)]
@@ -158,13 +223,20 @@ export default function App() {
   </ScrollView>;
 
   if (bootstrapping) {
-    return <SafeAreaView style={[styles.safe, { justifyContent: "center", alignItems: "center", gap: 24 }]}><StatusBar barStyle="light-content" backgroundColor={palette.bg} /><Brand /><Text style={styles.muted}>Restoring your session…</Text></SafeAreaView>;
+    return <SafeAreaView style={[styles.safe, { justifyContent: "center", alignItems: "center", gap: 24 }]}><StatusBar barStyle="light-content" backgroundColor={palette.bg} /><Brand large /><Text style={styles.muted}>Restoring your session…</Text></SafeAreaView>;
   }
   if (!user) {
     return <AuthScreen onAuthenticated={setUser} />;
   }
   if (user.profile?.heightCm == null) {
     return <ProfileOnboardingScreen user={user} onComplete={setUser} />;
+  }
+  if (sharedActivity) {
+    return <ActivityImportScreen
+      shared={sharedActivity}
+      onCancel={() => { clearSharedActivity(); setTab("Run"); }}
+      onImported={() => { clearSharedActivity(); setActivityRefreshSignal((value) => value + 1); setTab("Run"); }}
+    />;
   }
   if (planBuilderOpen) {
     return <PlanBuilderScreen
@@ -185,7 +257,7 @@ export default function App() {
       onWorkoutStateChange={setWorkoutOpen}
       onSessionSaved={handleSessionSaved}
       onReturnToToday={() => setTab("Today")}
-    /> : tab === "Run" ? <StravaScreen /> : tab === "Progress" ? renderProgress() : renderProfile()}
+    /> : tab === "Run" ? <StravaScreen refreshSignal={activityRefreshSignal} /> : tab === "Progress" ? renderProgress() : renderProfile()}
     {!workoutOpen && <View style={styles.nav}>{(["Today", "Plan", "Run", "Progress", "Profile"] as Tab[]).map((item) =>
       <TouchableOpacity key={item} onPress={() => setTab(item)} style={styles.navItem}>
         <Text style={[styles.navIcon, tab === item && styles.goldText]}>{item === "Today" ? "⌂" : item === "Plan" ? "▤" : item === "Run" ? "↗" : item === "Progress" ? "◉" : "●"}</Text>
@@ -198,11 +270,8 @@ export default function App() {
 const styles = StyleSheet.create({
   safe: { flex: 1, backgroundColor: palette.bg },
   header: { height: 72, paddingHorizontal: 22, flexDirection: "row", alignItems: "center", justifyContent: "space-between", borderBottomWidth: 1, borderBottomColor: "#17191C" },
-  brandRow: { flexDirection: "row", alignItems: "center", gap: 10 },
-  mark: { width: 36, height: 36, borderWidth: 1, borderColor: palette.gold, alignItems: "center", justifyContent: "center", transform: [{ rotate: "45deg" }] },
-  markText: { color: palette.gold, fontSize: 25, transform: [{ rotate: "-45deg" }] },
-  brand: { color: palette.ivory, fontSize: 15, fontWeight: "800", letterSpacing: 3 },
-  brandSub: { color: palette.muted, fontSize: 7, letterSpacing: 1.4, marginTop: 3 },
+  brandImage: { width: 58, height: 58 },
+  brandImageLarge: { width: 160, height: 160 },
   avatar: { width: 34, height: 34, borderRadius: 17, backgroundColor: palette.panel2, alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: palette.line },
   avatarDisabled: { opacity: 0.45 },
   avatarText: { color: palette.gold, fontWeight: "700" },

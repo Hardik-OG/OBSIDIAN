@@ -5,19 +5,53 @@
     "version": "0.1.0",
     "orientation": "portrait",
     "userInterfaceStyle": "dark",
+    "icon": "./assets/branding/obsidian-master.png",
+    "splash": {
+      "image": "./assets/branding/obsidian-master.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#090A0B"
+    },
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "com.hardikog.obsidian",
-      "usesAppleSignIn": true
+      "usesAppleSignIn": true,
+      "icon": "./assets/branding/obsidian-master.png"
     },
     "android": {
       "package": "com.hardikog.obsidian",
+      "blockedPermissions": [
+        "android.permission.READ_EXTERNAL_STORAGE",
+        "android.permission.WRITE_EXTERNAL_STORAGE"
+      ],
       "adaptiveIcon": {
-        "backgroundColor": "#090A0B"
+        "backgroundColor": "#090A0B",
+        "foregroundImage": "./assets/branding/obsidian-master.png"
       }
     },
     "plugins": [
-      "expo-secure-store"
+      "expo-secure-store",
+      [
+        "expo-splash-screen",
+        {
+          "image": "./assets/branding/obsidian-master.png",
+          "imageWidth": 240,
+          "resizeMode": "contain",
+          "backgroundColor": "#090A0B"
+        }
+      ],
+      [
+        "expo-share-intent",
+        {
+          "iosActivationRules": {
+            "NSExtensionActivationSupportsText": true,
+            "NSExtensionActivationSupportsWebURLWithMaxCount": 1,
+            "NSExtensionActivationSupportsImageWithMaxCount": 1,
+            "NSExtensionActivationSupportsFileWithMaxCount": 2
+          },
+          "androidIntentFilters": ["text/*", "image/*", "application/*", "*/*"],
+          "androidMultiIntentFilters": ["image/*", "application/*", "*/*"]
+        }
+      ]
     ],
     "scheme": "obsidian"
   }

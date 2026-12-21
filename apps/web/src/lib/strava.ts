@@ -31,8 +31,8 @@ export function stravaActivityViewState(input: {
 }): StravaActivityViewState {
   if (input.loading) return "loading";
   if (input.error) return "error";
-  if (!input.connected) return "disconnected";
-  return input.activityCount > 0 ? "activities" : "empty";
+  if (input.activityCount > 0) return "activities";
+  return input.connected ? "empty" : "disconnected";
 }
 
 export function formatStravaDistance(distanceMeters: number): string {

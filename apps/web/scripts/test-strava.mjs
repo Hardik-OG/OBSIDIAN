@@ -23,6 +23,7 @@ describe("web Strava presentation and request behavior", () => {
     assert.equal(stravaActivityViewState({ loading: true, error: "failed", connected: true, activityCount: 2 }), "loading");
     assert.equal(stravaActivityViewState({ loading: false, error: "failed", connected: true, activityCount: 2 }), "error");
     assert.equal(stravaActivityViewState({ loading: false, error: "", connected: false, activityCount: 0 }), "disconnected");
+    assert.equal(stravaActivityViewState({ loading: false, error: "", connected: false, activityCount: 1 }), "activities");
     assert.equal(stravaActivityViewState({ loading: false, error: "", connected: true, activityCount: 0 }), "empty");
     assert.equal(stravaActivityViewState({ loading: false, error: "", connected: true, activityCount: 1 }), "activities");
   });

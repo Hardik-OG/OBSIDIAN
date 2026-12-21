@@ -325,12 +325,12 @@ export default function App() {
     } catch (cause) { setError(cause instanceof Error ? cause.message : "Unable to save weight."); }
   }
 
-  if (checking) return <div className="boot"><span className="brand-mark">O</span><p>Loading OBSIDIAN…</p></div>;
+  if (checking) return <div className="boot"><img className="brand-art boot-brand-art" src="/branding/obsidian-master.png" alt="OBSIDIAN" /><p>Loading OBSIDIAN…</p></div>;
 
   if (!user) return (
     <main className="auth-shell">
       <section className="auth-story">
-        <div className="brand"><span className="brand-mark">O</span><span>OBSIDIAN</span></div>
+        <div className="brand"><img className="brand-art auth-brand-art" src="/branding/obsidian-master.png" alt="OBSIDIAN" /></div>
         <div className="story-copy">
           <p className="eyebrow">TRAINING · STRENGTH · RUNNING</p>
           <h1>Your training.<br /><em>Clearly recorded.</em></h1>
@@ -365,7 +365,7 @@ export default function App() {
   return (
     <div className="app-shell">
       <aside className="sidebar">
-        <div className="brand"><span className="brand-mark">O</span><span>OBSIDIAN</span></div>
+        <div className="brand"><img className="brand-art sidebar-brand-art" src="/branding/obsidian-master.png" alt="OBSIDIAN" /></div>
         <p className="side-label">WORKSPACE</p>
         <nav>{navItems.map((item, index) => <button key={item} className={tab === item ? "nav-item active" : "nav-item"} onClick={() => setTab(item)}><span className="nav-icon">{["◫", "▦", "↗", "◉", "⌁"][index]}</span><span className="nav-label">{item}</span></button>)}</nav>
         <div className="sidebar-bottom"><div className="profile-mini"><span className="avatar">{(user.profile?.displayName || user.email).slice(0, 1).toUpperCase()}</span><div><strong>{user.profile?.displayName || "Athlete"}</strong><small>{shortGoal(user.profile?.goal)}</small></div></div><button className="signout" onClick={logout}>Sign out ↗</button></div>

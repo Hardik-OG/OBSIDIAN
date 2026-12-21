@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { request } from "../lib/api";
+import { ACCESS_KEY, API_URL, request } from "../lib/api";
 import {
   formatStravaDate,
   formatStravaDistance,
@@ -21,14 +21,18 @@ type StravaConnection = {
 
 type StravaActivity = {
   id: string;
-  name: string;
+  name: string | null;
   sportType: string | null;
-  startDate: string;
-  distanceMeters: number;
-  movingTimeSeconds: number;
-  elapsedTimeSeconds: number;
+  startDate: string | null;
+  distanceMeters: number | null;
+  movingTimeSeconds: number | null;
+  elapsedTimeSeconds: number | null;
   averageSpeedMps: number | null;
   totalElevationGainM: number | null;
+  source: "STRAVA_API" | "STRAVA_SHARE" | "ACTIVITY_FILE";
+  sourceUrl: string | null;
+  routePoints: Array<{ latitude: number; longitude: number }> | null;
+  imageMimeType: string | null;
 };
 
 type Props = {
@@ -46,6 +50,7 @@ function errorMessage(error: unknown): string {
 export default function StravaPanel({ callbackStatus, onCallbackHandled }: Props) {
   const [connection, setConnection] = useState<StravaConnection | null>(null);
   const [activities, setActivities] = useState<StravaActivity[]>([]);
+  const [imageUrls, setImageUrls] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(true);
   const [connecting, setConnecting] = useState(false);
   const [syncing, setSyncing] = useState(false);
@@ -63,7 +68,7 @@ export default function StravaPanel({ callbackStatus, onCallbackHandled }: Props
         request<{ data: StravaActivity[] }>("/api/v1/strava/activities"),
       ]);
       setConnection(status.connected ? status.connection : null);
-      setActivities(status.connected ? result.data : []);
+      setActivities(result.data);
       return true;
     } catch (cause) {
       setError(errorMessage(cause));
@@ -72,6 +77,34 @@ export default function StravaPanel({ callbackStatus, onCallbackHandled }: Props
       setLoading(false);
     }
   }, []);
+
+  useEffect(() => {
+    let active = true;
+    setImageUrls({});
+    const token = sessionStorage.getItem(ACCESS_KEY);
+    const candidates = activities.filter((activity) => activity.imageMimeType);
+    const created: string[] = [];
+    void Promise.all(candidates.map(async (activity) => {
+      if (!token) return;
+      try {
+        const response = await fetch(`${API_URL}/api/v1/activity-imports/${encodeURIComponent(activity.id)}/image`, {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        if (!response.ok) return;
+        const objectUrl = URL.createObjectURL(await response.blob());
+        created.push(objectUrl);
+        if (active) setImageUrls((current) => ({ ...current, [activity.id]: objectUrl }));
+      } catch {
+        // The activity record remains visible without its optional private image.
+      }
+    })).finally(() => {
+      if (!active) created.forEach((url) => URL.revokeObjectURL(url));
+    });
+    return () => {
+      active = false;
+      created.forEach((url) => URL.revokeObjectURL(url));
+    };
+  }, [activities]);
 
   useEffect(() => { void load(); }, [load]);
 
@@ -86,7 +119,7 @@ export default function StravaPanel({ callbackStatus, onCallbackHandled }: Props
   const connect = async (reconnecting = false) => {
     if (
       reconnecting &&
-      !window.confirm("If you authorize a different Strava account, imported activities from the current Strava account will be removed. OBSIDIAN workout sessions, plans, profile, and metrics will remain intact. Continue?")
+      !window.confirm("If you authorize a different Strava account, its synced activities will be added to your existing activity history. Existing imported activities and your workouts, plans, profile, and metrics will remain in your account. Continue?")
     ) return;
     setConnecting(true);
     setError("");
@@ -129,15 +162,14 @@ export default function StravaPanel({ callbackStatus, onCallbackHandled }: Props
   });
 
   const disconnect = async () => {
-    if (!window.confirm("Disconnect Strava? Imported Strava activities will be removed from this account.")) return;
+    if (!window.confirm("Disconnect Strava? Your imported activity history will remain in OBSIDIAN. You can reconnect later.")) return;
     setDisconnecting(true);
     setError("");
     setNotice("");
     try {
       await request<void>("/api/v1/strava/disconnect", { method: "DELETE" });
       setConnection(null);
-      setActivities([]);
-      setNotice("Strava is disconnected. Your OBSIDIAN workout history is unchanged.");
+      setNotice("Strava is disconnected. Your imported activity history and OBSIDIAN workout history are unchanged.");
     } catch (cause) {
       setError(errorMessage(cause));
     } finally {
@@ -187,30 +219,45 @@ export default function StravaPanel({ callbackStatus, onCallbackHandled }: Props
       </div> : null}
       {viewState === "error" ? <p className="muted strava-empty-copy">Strava history could not be loaded. Retry to check your connection and activities.</p> : null}
       {viewState === "disconnected" ? <div className="strava-empty">
-        <strong>Connect Strava to see your running history.</strong>
-        <p className="muted">Only activities covered by your authorization are imported. Your Strava password stays with Strava.</p>
+        <strong>Connect Strava or import an activity from mobile.</strong>
+        <p className="muted">Synced Strava activity and activities shared from your phone appear here. A shared link can be saved without fetching private Strava data.</p>
       </div> : null}
       {viewState === "empty" ? <div className="strava-empty">
-        <strong>No Strava activities imported yet.</strong>
+        <strong>No activities imported yet.</strong>
         <p className="muted">Sync your latest activities to add them to this history.</p>
         <button className="outline" type="button" onClick={() => { void sync(); }} disabled={busy}>Sync activities</button>
       </div> : null}
       {viewState === "activities" ? <div className="strava-activity-grid">
         {activities.map((activity) => <article className="strava-activity-card" key={activity.id}>
           <div className="strava-activity-heading">
-            <div><p className="eyebrow">{activity.sportType || "Activity"}</p><h3>{activity.name}</h3></div>
-            <span className="strava-source">STRAVA</span>
+            <div><p className="eyebrow">{activity.sportType || "Activity"}</p><h3>{activity.name || "Activity"}</h3></div>
+            <span className="strava-source">{activity.source === "STRAVA_API" ? "STRAVA" : "STRAVA IMPORT"}</span>
           </div>
-          <p className="strava-activity-date">{formatStravaDate(activity.startDate)}</p>
+          <p className="strava-activity-date">{formatStravaDate(activity.startDate ?? "")} · {activity.source === "STRAVA_API" ? "Synced" : "Shared import"}</p>
           <div className="strava-activity-metrics">
-            <span><strong>{formatStravaDistance(activity.distanceMeters)}</strong><small>Distance</small></span>
-            <span><strong>{formatStravaDuration(activity.movingTimeSeconds)}</strong><small>Moving time</small></span>
+            <span><strong>{formatStravaDistance(activity.distanceMeters ?? Number.NaN)}</strong><small>Distance</small></span>
+            <span><strong>{formatStravaDuration(activity.movingTimeSeconds ?? activity.elapsedTimeSeconds ?? Number.NaN)}</strong><small>Duration</small></span>
             <span><strong>{activity.totalElevationGainM == null ? "—" : `${Math.round(activity.totalElevationGainM)} m`}</strong><small>Elevation</small></span>
             <span><strong>{formatStravaPace(activity.averageSpeedMps)}</strong><small>Average pace</small></span>
           </div>
+          {activity.routePoints?.length ? <ActivityRouteMap points={activity.routePoints} /> : null}
+          {imageUrls[activity.id] ? <img className="strava-import-image" src={imageUrls[activity.id]} alt="Private activity attachment" loading="lazy" /> : null}
+          {activity.sourceUrl ? <a className="strava-source-link" href={activity.sourceUrl} target="_blank" rel="noreferrer">Open shared Strava activity ↗</a> : null}
         </article>)}
       </div> : null}
-      <p className="strava-history-note">Showing the latest 50 imported activities. Repeated syncs update existing activity records.</p>
+      <p className="strava-history-note">Showing up to 50 activities in your private account history. Repeated syncs and repeated imports do not create duplicate records.</p>
     </section>
   );
+}
+
+function ActivityRouteMap({ points }: { points: Array<{ latitude: number; longitude: number }> }) {
+  const latitudes = points.map((point) => point.latitude);
+  const longitudes = points.map((point) => point.longitude);
+  const minLat = Math.min(...latitudes), maxLat = Math.max(...latitudes);
+  const minLon = Math.min(...longitudes), maxLon = Math.max(...longitudes);
+  const width = Math.max(maxLon - minLon, 0.000001), height = Math.max(maxLat - minLat, 0.000001);
+  const coords = points.map((point) => `${8 + ((point.longitude - minLon) / width) * 184},${112 - ((point.latitude - minLat) / height) * 104}`).join(" ");
+  return <svg className="strava-route-map" viewBox="0 0 200 120" role="img" aria-label="Imported activity route">
+    <polyline points={coords} fill="none" stroke="currentColor" strokeWidth="3" strokeLinejoin="round" strokeLinecap="round" />
+  </svg>;
 }

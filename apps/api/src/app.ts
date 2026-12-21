@@ -4,6 +4,7 @@ import { z } from "zod";
 import { prisma } from "./lib/prisma.js";
 import { errorHandler } from "./middleware/error-handler.js";
 import { authRouter } from "./routes/auth.js";
+import { activityImportsRouter } from "./routes/activity-imports.js";
 import { metricsRouter } from "./routes/metrics.js";
 import { plansRouter } from "./routes/plans.js";
 import { profileRouter } from "./routes/profile.js";
@@ -78,6 +79,7 @@ export function createApp(options: AppOptions = {}) {
   app.use("/api/v1/workout-sessions", workoutsRouter);
   app.use("/api/v1/metrics", metricsRouter);
   app.use("/api/v1/strava", stravaRouter);
+  app.use("/api/v1/activity-imports", activityImportsRouter);
 
   app.get("/api/v1/exercises", async (_req, res) => {
     const records = await listExercises();

@@ -1,0 +1,244 @@
+diff --git a/android/src/main/java/expo/modules/shareintent/ExpoShareIntentModule.kt b/android/src/main/java/expo/modules/shareintent/ExpoShareIntentModule.kt
+index 0153c89c7e2ce4fa20351bc2d5e7b1c6cd341dbe..79770302c680276f8fe6634d0febdc3be4de1fc7 100644
+--- a/android/src/main/java/expo/modules/shareintent/ExpoShareIntentModule.kt
++++ b/android/src/main/java/expo/modules/shareintent/ExpoShareIntentModule.kt
+@@ -61,10 +61,7 @@ class ExpoShareIntentModule : Module() {
+                     ?: instance?.context?.contentResolver
+             if (resolver == null) {
+                 notifyError("Cannot get resolver (getFileInfo)")
+-                return mapOf(
+-                    "contentUri" to uri.toString(),
+-                    "filePath" to instance?.getAbsolutePath(uri),
+-                )
++                return mapOf("filePath" to null)
+             }
+             val queryResult: Cursor = resolver.query(uri, null, null, null, null)!!
+             queryResult.moveToFirst()
+@@ -73,6 +70,19 @@ class ExpoShareIntentModule : Module() {
+             queryResult.close()
+ 
+             val mimeType = resolver.getType(uri)!!
++            val sizeLimit = if (mimeType.startsWith("image/")) 1024 * 1024 else 10 * 1024 * 1024
++            if (fileSize?.toLongOrNull()?.let { it > sizeLimit } == true) {
++                notifyError(if (mimeType.startsWith("image/")) "Activity images must be 1 MB or smaller." else "Activity files must be 10 MB or smaller.")
++                return mapOf(
++                    "filePath" to null,
++                    "fileName" to fileName,
++                    "fileSize" to fileSize,
++                    "mimeType" to mimeType,
++                    "width" to null,
++                    "height" to null,
++                    "duration" to null,
++                )
++            }
+ 
+             var mediaWidth: String? = null;
+             var mediaHeight: String? = null;
+@@ -99,9 +109,14 @@ class ExpoShareIntentModule : Module() {
+                 mediaDuration = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toInt().toString() ?: null
+             }
+ 
++            val localPath = instance?.getAbsolutePath(uri)
++            if (localPath == null) {
++                notifyError("The shared file could not be copied safely.")
++                return mapOf("filePath" to null)
++            }
+             return mapOf(
+                     "contentUri" to uri.toString(),
+-                    "filePath" to instance?.getAbsolutePath(uri),
++                    "filePath" to localPath,
+                     "fileName" to fileName,
+                     "fileSize" to fileSize,
+                     "mimeType" to mimeType,
+@@ -122,7 +137,7 @@ class ExpoShareIntentModule : Module() {
+                 return
+             }
+             if (intent.type == null) return
+-            if (intent.type!!.startsWith("text/plain")) {
++            if (intent.type!!.startsWith("text/")) {
+                 // text / urls
+                 if (intent.action == Intent.ACTION_SEND) {
+                     notifyShareIntent(mapOf(
+@@ -290,6 +305,8 @@ class ExpoShareIntentModule : Module() {
+             notifyError("Cannot get resolver (getDataColumn)")
+             return null
+         }
++        val mimeType = resolver.getType(uri) ?: ""
++        val sizeLimit = if (mimeType.startsWith("image/")) 1024 * 1024 else 10 * 1024 * 1024
+         if (uri.authority != null) {
+             var cursor: Cursor? = null
+             val column = "_display_name"
+@@ -300,16 +317,15 @@ class ExpoShareIntentModule : Module() {
+                 if (cursor != null && cursor.moveToFirst()) {
+                     val columnIndex = cursor.getColumnIndexOrThrow(column)
+                     val fileName = cursor.getString(columnIndex)
+-                    Log.i("FileDirectory", "File name: $fileName")
+-                    targetFile = File(context.cacheDir, fileName)
++                    val safeFileName = File(fileName).name.replace(Regex("[^A-Za-z0-9._-]"), "_").take(100)
++                    targetFile = File(context.cacheDir, "obsidian-share-${Date().time}-$safeFileName")
+                 }
+             } finally {
+                 cursor?.close()
+             }
+ 
+             if (targetFile == null) {
+-                val mimeType = resolver.getType(uri)
+-                val prefix = with(mimeType ?: "") {
++                val prefix = with(mimeType) {
+                     when {
+                         startsWith("image") -> "IMG"
+                         startsWith("video") -> "VID"
+@@ -322,7 +338,19 @@ class ExpoShareIntentModule : Module() {
+ 
+             resolver.openInputStream(uri)?.use { input ->
+                 FileOutputStream(targetFile).use { fileOut ->
+-                    input.copyTo(fileOut)
++                    val buffer = ByteArray(8192)
++                    var copiedBytes = 0
++                    while (true) {
++                        val count = input.read(buffer)
++                        if (count < 0) break
++                        copiedBytes += count
++                        if (copiedBytes > sizeLimit) {
++                            targetFile.delete()
++                            notifyError(if (mimeType.startsWith("image/")) "Activity images must be 1 MB or smaller." else "Activity files must be 10 MB or smaller.")
++                            return null
++                        }
++                        fileOut.write(buffer, 0, count)
++                    }
+                 }
+             }
+             return targetFile.path
+diff --git a/plugin/build/ios/ShareExtensionViewController.swift b/plugin/build/ios/ShareExtensionViewController.swift
+index e0d65545da118cd044a4a48fbd77aa2b65884d84..bb062c18a05f3cdd3e553c85beac1b4011a63848 100644
+--- a/plugin/build/ios/ShareExtensionViewController.swift
++++ b/plugin/build/ios/ShareExtensionViewController.swift
+@@ -208,9 +208,19 @@ class ShareViewController: UIViewController {
+             url = self.saveScreenshot(imageData)
+           }
+ 
++          guard let imageURL = url else {
++            await self.dismissWithError(message: "The shared image could not be opened.")
++            return
++          }
++          let fileSize = self.getFileSize(from: imageURL)
++          if let fileSize = fileSize, fileSize > 1024 * 1024 {
++            await self.dismissWithError(message: "Activity images must be 1 MB or smaller.")
++            return
++          }
++
+           var pixelWidth: Int? = nil
+           var pixelHeight: Int? = nil
+-          if let imageSource = CGImageSourceCreateWithURL(url! as CFURL, nil) {
++          if let imageSource = CGImageSourceCreateWithURL(imageURL as CFURL, nil) {
+             if let imageProperties = CGImageSourceCopyPropertiesAtIndex(imageSource, 0, nil)
+               as Dictionary?
+             {
+@@ -231,22 +241,24 @@ class ShareViewController: UIViewController {
+           }
+ 
+           // Always copy
+-          let fileName = self.getFileName(from: url!, type: .image)
+-          let fileExtension = self.getExtension(from: url!, type: .image)
+-          let fileSize = self.getFileSize(from: url!)
+-          let mimeType = url!.mimeType(ext: fileExtension)
++          let fileName = self.getFileName(from: imageURL, type: .image)
++          let fileExtension = self.getExtension(from: imageURL, type: .image)
++          let mimeType = imageURL.mimeType(ext: fileExtension)
+           let newName = "\(UUID().uuidString).\(fileExtension)"
+           let newPath = FileManager.default
+             .containerURL(
+               forSecurityApplicationGroupIdentifier: self.hostAppGroupIdentifier)!
+             .appendingPathComponent(newName)
+-          let copied = self.copyFile(at: url!, to: newPath)
++          let copied = self.copyFile(at: imageURL, to: newPath, maximumBytes: 1024 * 1024)
+           if copied {
+             self.sharedMedia.append(
+               SharedMediaFile(
+                 path: newPath.absoluteString, thumbnail: nil, fileName: fileName,
+-                fileSize: fileSize, width: pixelWidth, height: pixelHeight, duration: nil,
++                fileSize: fileSize ?? self.getFileSize(from: newPath), width: pixelWidth, height: pixelHeight, duration: nil,
+                 mimeType: mimeType, type: .image))
++          } else {
++            await self.dismissWithError(message: "Activity images must be 1 MB or smaller and readable.")
++            return
+           }
+ 
+           // If this is the last item, save imagesData in userDefaults and redirect to host app
+@@ -274,6 +286,7 @@ class ShareViewController: UIViewController {
+   private func saveScreenshot(_ image: UIImage) -> URL? {
+     var screenshotURL: URL? = nil
+     if let screenshotData = image.pngData(),
++      screenshotData.count <= 1024 * 1024,
+       let screenshotPath = documentDirectoryPath()?.appendingPathComponent("screenshot.png")
+     {
+       try? screenshotData.write(to: screenshotPath)
+@@ -364,19 +377,30 @@ class ShareViewController: UIViewController {
+     let fileName = self.getFileName(from: url, type: .file)
+     let fileExtension = self.getExtension(from: url, type: .file)
+     let fileSize = self.getFileSize(from: url)
++    guard ["gpx", "tcx", "fit"].contains(fileExtension.lowercased()) else {
++      await self.dismissWithError(message: "OBSIDIAN accepts GPX, TCX, or FIT activity files.")
++      return
++    }
++    if let fileSize = fileSize, fileSize > 10 * 1024 * 1024 {
++      await self.dismissWithError(message: "Activity files must be 10 MB or smaller.")
++      return
++    }
+     let mimeType = url.mimeType(ext: fileExtension)
+     let newName = "\(UUID().uuidString).\(fileExtension)"
+     let newPath = FileManager.default
+       .containerURL(
+         forSecurityApplicationGroupIdentifier: self.hostAppGroupIdentifier)!
+       .appendingPathComponent(newName)
+-    let copied = self.copyFile(at: url, to: newPath)
++    let copied = self.copyFile(at: url, to: newPath, maximumBytes: 10 * 1024 * 1024)
+     if copied {
+       self.sharedMedia.append(
+         SharedMediaFile(
+           path: newPath.absoluteString, thumbnail: nil, fileName: fileName,
+-          fileSize: fileSize, width: nil, height: nil, duration: nil, mimeType: mimeType,
++          fileSize: fileSize ?? self.getFileSize(from: newPath), width: nil, height: nil, duration: nil, mimeType: mimeType,
+           type: .file))
++    } else {
++      await self.dismissWithError(message: "Activity files must be 10 MB or smaller and readable.")
++      return
+     }
+ 
+     if index == (content.attachments?.count)! - 1 {
+@@ -468,14 +492,31 @@ class ShareViewController: UIViewController {
+     }
+   }
+ 
+-  func copyFile(at srcURL: URL, to dstURL: URL) -> Bool {
++  func copyFile(at srcURL: URL, to dstURL: URL, maximumBytes: Int = Int.max) -> Bool {
+     do {
+       if FileManager.default.fileExists(atPath: dstURL.path) {
+         try FileManager.default.removeItem(at: dstURL)
+       }
+-      try FileManager.default.copyItem(at: srcURL, to: dstURL)
+-    } catch (let error) {
+-      NSLog("Cannot copy item at \(srcURL) to \(dstURL): \(error)")
++      let input = try FileHandle(forReadingFrom: srcURL)
++      defer { try? input.close() }
++      guard FileManager.default.createFile(atPath: dstURL.path, contents: nil) else {
++        return false
++      }
++      let output = try FileHandle(forWritingTo: dstURL)
++      defer { try? output.close() }
++      var copiedBytes = 0
++      while let data = try input.read(upToCount: 64 * 1024), !data.isEmpty {
++        copiedBytes += data.count
++        if copiedBytes > maximumBytes {
++          try? output.close()
++          try? FileManager.default.removeItem(at: dstURL)
++          return false
++        }
++        try output.write(contentsOf: data)
++      }
++    } catch {
++      try? FileManager.default.removeItem(at: dstURL)
++      NSLog("Cannot safely copy shared file: \(error.localizedDescription)")
+       return false
+     }
+     return true

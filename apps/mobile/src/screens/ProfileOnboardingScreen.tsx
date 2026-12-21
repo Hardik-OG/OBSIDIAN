@@ -1,8 +1,9 @@
 import React, { useMemo, useState } from "react";
 import {
-  ActivityIndicator, SafeAreaView, ScrollView, StatusBar, StyleSheet,
+  ActivityIndicator, Image, ScrollView, StatusBar, StyleSheet,
   Text, TextInput, TouchableOpacity, View,
 } from "react-native";
+import { SafeAreaView } from "react-native-safe-area-context";
 import { ApiError, type AuthUser, apiRequest } from "../lib/api";
 
 const colors = { bg: "#090A0B", panel: "#17191C", panel2: "#202328", line: "#30343A", gold: "#BFA477", ivory: "#F2F0EA", muted: "#96999F" };
@@ -75,8 +76,7 @@ export default function ProfileOnboardingScreen({ user, onComplete }: Props) {
       <StatusBar barStyle="light-content" backgroundColor={colors.bg} />
       <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
         <View style={styles.brandRow}>
-          <View style={styles.mark}><Text style={styles.markText}>◇</Text></View>
-          <View><Text style={styles.brand}>OBSIDIAN</Text><Text style={styles.brandSub}>PERSONAL PERFORMANCE SYSTEM</Text></View>
+          <Image source={require("../../assets/branding/obsidian-master.png")} accessibilityLabel="OBSIDIAN" resizeMode="contain" style={styles.brandImage} />
         </View>
         <Text style={styles.eyebrow}>01 / YOUR BASELINE</Text>
         <Text style={styles.title}>Let's set you up.</Text>
@@ -145,11 +145,8 @@ export default function ProfileOnboardingScreen({ user, onComplete }: Props) {
 const styles = StyleSheet.create({
   safe: { flex: 1, backgroundColor: colors.bg },
   content: { padding: 22, paddingTop: 28, paddingBottom: 44, gap: 16 },
-  brandRow: { flexDirection: "row", alignItems: "center", gap: 12, marginBottom: 14 },
-  mark: { width: 36, height: 36, borderWidth: 1, borderColor: colors.gold, alignItems: "center", justifyContent: "center", transform: [{ rotate: "45deg" }] },
-  markText: { color: colors.gold, fontSize: 24, transform: [{ rotate: "-45deg" }] },
-  brand: { color: colors.ivory, fontSize: 15, fontWeight: "800", letterSpacing: 3 },
-  brandSub: { color: colors.muted, fontSize: 7, letterSpacing: 1.2, marginTop: 4 },
+  brandRow: { flexDirection: "row", alignItems: "center", marginBottom: 14 },
+  brandImage: { width: 118, height: 118, marginLeft: -10 },
   eyebrow: { color: colors.gold, fontSize: 9, fontWeight: "800", letterSpacing: 1.6 },
   title: { color: colors.ivory, fontSize: 32, fontWeight: "700" },
   subtitle: { color: colors.muted, fontSize: 12, lineHeight: 18 },

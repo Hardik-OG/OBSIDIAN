@@ -2,6 +2,10 @@
 
 **Your personal performance system.**
 
+<p align="center"><img src="assets/branding/obsidian-master.png" alt="OBSIDIAN official master artwork" width="360" /></p>
+
+The exact artwork above is the official OBSIDIAN brand master. Platform copies in the mobile and web assets are byte-identical to this file.
+
 OBSIDIAN is a fitness companion for Android, iOS and the web. Use the mobile app in the gym and open the same account from a laptop or desktop browser to review your plan, log training, and monitor progress.
 
 ## Product pillars

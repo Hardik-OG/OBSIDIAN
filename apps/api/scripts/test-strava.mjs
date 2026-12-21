@@ -346,7 +346,7 @@ test("Strava OAuth, sync, ownership, disconnect, and reconnect", async () => {
     const differentConnection = await prisma.stravaConnection.findUnique({ where: { userId: connectionA.userId } });
     assert.equal(differentConnection.athleteId, "5005");
     assert.equal(decryptStravaToken(differentConnection.refreshTokenEncrypted), authTokensByCode.get("reconnect-different").refreshToken);
-    assert.equal(await prisma.stravaActivity.count({ where: { userId: connectionA.userId } }), 0);
+    assert.equal(await prisma.stravaActivity.count({ where: { userId: connectionA.userId } }), 2, "switching athlete connections must retain existing activity history");
     const userBId = (await prisma.user.findUnique({ where: { email: emailB }, select: { id: true } })).id;
     assert.equal((await prisma.stravaConnection.findUnique({ where: { userId: userBId } })).athleteId, "4004");
     assert.equal(await prisma.stravaActivity.count({ where: { userId: userBId } }), 2);
@@ -378,8 +378,8 @@ test("Strava OAuth, sync, ownership, disconnect, and reconnect", async () => {
     assert.ok(mobileAuthorizationUrl.searchParams.get("state")?.startsWith("m."));
     const mobileCallback = await callback({ state: mobileAuthorizationUrl.searchParams.get("state"), code: "mobile-athlete", scope: "activity:read_all" });
     assert.equal(mobileCallback.headers.get("location"), `${mobileScheme}?status=connected`);
-    const clearedAfterAccountSwitch = await api("/api/v1/strava/activities", { token: tokenA });
-    assert.deepEqual((await clearedAfterAccountSwitch.json()).data, []);
+    const retainedAfterAccountSwitch = await api("/api/v1/strava/activities", { token: tokenA });
+    assert.equal((await retainedAfterAccountSwitch.json()).data.length, 2);
 
     // Disconnect waits for an in-flight refresh and cannot be undone by its response.
     await prisma.stravaConnection.update({ where: { athleteId: "4004" }, data: { expiresAt: new Date(Date.now() - 1000) } });
@@ -414,7 +414,7 @@ test("Strava OAuth, sync, ownership, disconnect, and reconnect", async () => {
     assert.equal(sessionResponse.status, 201);
     const disconnect = await api("/api/v1/strava/disconnect", { method: "DELETE", token: tokenA });
     assert.equal(disconnect.status, 204);
-    assert.deepEqual((await (await api("/api/v1/strava/activities", { token: tokenA })).json()).data, []);
+    assert.equal((await (await api("/api/v1/strava/activities", { token: tokenA })).json()).data.length, 2, "disconnect must preserve private activity history");
     assert.equal((await (await api("/api/v1/strava/status", { token: tokenA })).json()).connected, false);
     assert.equal((await (await api("/api/v1/workout-sessions/recent", { token: tokenA })).json()).data.length, 1);
 

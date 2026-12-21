@@ -1,8 +1,9 @@
 import React, { useCallback, useEffect, useState } from "react";
 import {
-  ActivityIndicator, Linking, SafeAreaView, ScrollView, StatusBar,
-  StyleSheet, Text, TextInput, TouchableOpacity, View,
+  ActivityIndicator, Linking, ScrollView, StatusBar,
+  StyleSheet, Text, TouchableOpacity, View,
 } from "react-native";
+import { SafeAreaView } from "react-native-safe-area-context";
 import { ApiError, apiRequest } from "../lib/api";
 
 const colors = { bg: "#090A0B", panel: "#17191C", panel2: "#202328", line: "#30343A", gold: "#BFA477", ivory: "#F2F0EA", muted: "#96999F" };
@@ -11,16 +12,19 @@ type Connection = { athleteId: string; athleteUsername?: string | null; connecte
 type Activity = {
   id: string;
   stravaActivityId: string;
-  name: string;
+  name: string | null;
   sportType?: string | null;
-  startDate: string;
-  distanceMeters: number;
-  movingTimeSeconds: number;
-  elapsedTimeSeconds: number;
+  startDate: string | null;
+  distanceMeters: number | null;
+  movingTimeSeconds: number | null;
+  elapsedTimeSeconds: number | null;
   averageSpeedMps?: number | null;
   totalElevationGainM?: number | null;
   averageHeartrateBpm?: number | null;
   caloriesKcal?: number | null;
+  source: "STRAVA_API" | "STRAVA_SHARE" | "ACTIVITY_FILE";
+  sourceUrl: string | null;
+  routePoints?: unknown[] | null;
 };
 
 type Props = { refreshSignal?: number };
@@ -44,12 +48,12 @@ export default function StravaScreen({ refreshSignal = 0 }: Props) {
   const [connected, setConnected] = useState(false);
   const [connection, setConnection] = useState<Connection | null>(null);
   const [activities, setActivities] = useState<Activity[]>([]);
-  const [sharedUrl, setSharedUrl] = useState("");
-  const [busy, setBusy] = useState<"connect" | "sync" | "import" | null>(null);
+  const [busy, setBusy] = useState<"connect" | "sync" | null>(null);
   const [status, setStatus] = useState("");
   const [error, setError] = useState("");
 
   const refresh = useCallback(async () => {
+    setError("");
     const [state, items] = await Promise.all([
       apiRequest<{ connected: boolean; connection: Connection | null }>("/api/v1/strava/status"),
       apiRequest<{ data: Activity[] }>("/api/v1/strava/activities"),
@@ -93,29 +97,6 @@ export default function StravaScreen({ refreshSignal = 0 }: Props) {
     }
   };
 
-  const importShared = async () => {
-    if (!sharedUrl.trim()) {
-      setError("Paste a Strava activity link to import it.");
-      return;
-    }
-    setBusy("import");
-    setError("");
-    setStatus("");
-    try {
-      const result = await apiRequest<{ activity: Activity }>("/api/v1/strava/import", {
-        method: "POST",
-        body: JSON.stringify({ url: sharedUrl.trim() }),
-      });
-      setSharedUrl("");
-      await refresh();
-      setStatus(`Imported “${result.activity.name}”.`);
-    } catch (cause) {
-      setError(cause instanceof ApiError ? cause.message : "Could not import that Strava activity.");
-    } finally {
-      setBusy(null);
-    }
-  };
-
   return (
     <SafeAreaView style={styles.safe}>
       <StatusBar barStyle="light-content" backgroundColor={colors.bg} />
@@ -136,26 +117,13 @@ export default function StravaScreen({ refreshSignal = 0 }: Props) {
           <TouchableOpacity disabled={busy !== null} onPress={() => { void (connected && !connection?.requiresReconnect ? sync() : connect()); }} style={styles.primaryButton}>
             {busy === "connect" || busy === "sync" ? <ActivityIndicator color={colors.bg} /> : <Text style={styles.primaryButtonText}>{connected ? connection?.requiresReconnect ? "RECONNECT STRAVA" : "SYNC STRAVA ACTIVITIES" : "CONNECT STRAVA"}</Text>}
           </TouchableOpacity>
-          {connected ? <Text style={styles.footnote}>Activity read access is authorized. Your Strava password is never shared with OBSIDIAN.</Text> : <Text style={styles.footnote}>Connect using Strava's official authorization page. Private activity details require activity read permission.</Text>}
+          {connected ? <Text style={styles.footnote}>Activity read access is authorized. Your Strava password is never shared with OBSIDIAN.</Text> : <Text style={styles.footnote}>Connect using Strava's official authorization page, or import a shared activity below without OAuth.</Text>}
         </View>
 
         <View style={styles.panel}>
-          <Text style={styles.label}>IMPORT A SHARED ACTIVITY</Text>
-          <Text style={styles.panelDescription}>In Strava, open a run, tap Share, copy its activity link, then paste it here. OBSIDIAN will fetch the activity using your connected Strava account.</Text>
-          <TextInput
-            value={sharedUrl}
-            onChangeText={setSharedUrl}
-            placeholder="https://www.strava.com/activities/..."
-            placeholderTextColor={colors.muted}
-            autoCapitalize="none"
-            autoCorrect={false}
-            keyboardType="url"
-            style={styles.input}
-          />
-          <TouchableOpacity disabled={busy !== null || !connected} onPress={() => { void importShared(); }} style={[styles.secondaryButton, (!connected || busy !== null) && styles.disabled]}>
-            {busy === "import" ? <ActivityIndicator color={colors.ivory} /> : <Text style={styles.secondaryButtonText}>IMPORT ACTIVITY URL</Text>}
-          </TouchableOpacity>
-          {!connected ? <Text style={styles.footnote}>Connect Strava first. A shared URL alone cannot reveal private activity metrics.</Text> : null}
+          <Text style={styles.label}>IMPORT FROM STRAVA</Text>
+          <Text style={styles.panelDescription}>Use Strava’s Share menu and choose OBSIDIAN. A shared link is saved as a private reference. To include route and activity metrics, share an exported GPX, TCX, or FIT file.</Text>
+          <Text style={styles.footnote}>Imports are attached to your OBSIDIAN account and appear in web and mobile activity history. OBSIDIAN does not fetch or scrape private Strava pages.</Text>
         </View>
 
         {status ? <Text style={styles.successText}>{status}</Text> : null}
@@ -168,22 +136,23 @@ export default function StravaScreen({ refreshSignal = 0 }: Props) {
         {activities.length ? activities.map((activity) => (
           <View key={activity.id} style={styles.activityCard}>
             <View style={styles.activityHeader}>
-              <Text style={styles.activityName}>{activity.name}</Text>
+            <Text style={styles.activityName}>{activity.name || "Activity"}</Text>
               <Text style={styles.activityType}>{activity.sportType ?? "Activity"}</Text>
             </View>
-            <Text style={styles.activityDate}>{new Date(activity.startDate).toLocaleDateString()}</Text>
+            <Text style={styles.activityDate}>{activity.startDate ? new Date(activity.startDate).toLocaleDateString() : "Date unavailable"} · {activity.source === "STRAVA_API" ? "Strava sync" : "Strava Import"}</Text>
             <View style={styles.metricsRow}>
-              <View style={styles.metric}><Text style={styles.metricValue}>{(activity.distanceMeters / 1000).toFixed(2)}</Text><Text style={styles.metricLabel}>KM</Text></View>
+              <View style={styles.metric}><Text style={styles.metricValue}>{activity.distanceMeters === null ? "—" : (activity.distanceMeters / 1000).toFixed(2)}</Text><Text style={styles.metricLabel}>KM</Text></View>
               <View style={styles.metric}><Text style={styles.metricValue}>{pace(activity.averageSpeedMps)}</Text><Text style={styles.metricLabel}>AVG PACE</Text></View>
-              <View style={styles.metric}><Text style={styles.metricValue}>{duration(activity.movingTimeSeconds)}</Text><Text style={styles.metricLabel}>MOVING TIME</Text></View>
+              <View style={styles.metric}><Text style={styles.metricValue}>{activity.movingTimeSeconds === null && activity.elapsedTimeSeconds === null ? "—" : duration(activity.movingTimeSeconds ?? activity.elapsedTimeSeconds!)}</Text><Text style={styles.metricLabel}>DURATION</Text></View>
             </View>
             <Text style={styles.activityExtra}>
               {activity.totalElevationGainM != null ? `${Math.round(activity.totalElevationGainM)} m elevation` : "Elevation unavailable"}
               {activity.averageHeartrateBpm != null ? ` · ${Math.round(activity.averageHeartrateBpm)} bpm avg HR` : ""}
               {activity.caloriesKcal != null ? ` · ${Math.round(activity.caloriesKcal)} kcal` : ""}
+              {activity.routePoints?.length ? " · Route saved" : ""}
             </Text>
           </View>
-        )) : <View style={styles.emptyCard}><Text style={styles.emptyTitle}>Your running story starts here.</Text><Text style={styles.muted}>Connect Strava and sync your activities, or import a shared activity link.</Text></View>}
+        )) : <View style={styles.emptyCard}><Text style={styles.emptyTitle}>Your running story starts here.</Text><Text style={styles.muted}>Connect Strava and sync your activities, or share an activity file or link from Strava to OBSIDIAN.</Text></View>}
         <Text style={styles.footnote}>OBSIDIAN complements Strava. It does not record GPS runs or replace Strava's training platform.</Text>
       </ScrollView>
     </SafeAreaView>

@@ -51,7 +51,7 @@ jobs:
         run: pnpm --filter @obsidian/api db:seed
       - name: Typecheck all workspace packages
         run: pnpm typecheck
-      - name: Test mobile workout plan logic
+      - name: Test mobile workout and share-intent logic
         run: pnpm --filter @obsidian/mobile test
       - name: Build API
         run: pnpm --filter @obsidian/api build
@@ -59,6 +59,8 @@ jobs:
         run: pnpm --filter @obsidian/api exec node --test scripts/test-reliability.mjs
       - name: Test Strava API integration
         run: pnpm --filter @obsidian/api test:strava
+      - name: Test authenticated activity imports and file parsers
+        run: pnpm --filter @obsidian/api test:activity-import
       - name: Test OBSIDIAN web Strava experience
         run: pnpm --filter @obsidian/web test
       - name: Build OBSIDIAN web client

@@ -1,5 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
 import { Router } from "express";
+import { StravaActivitySource } from "@prisma/client";
 import { z } from "zod";
 import { prisma } from "../lib/prisma.js";
 import { requireAuth } from "../middleware/require-auth.js";
@@ -263,8 +264,8 @@ async function upsertActivity(userId: string, connectionId: string, activity: St
   const data = activityData(activity);
   return prisma.stravaActivity.upsert({
     where: { userId_stravaActivityId: { userId, stravaActivityId: data.stravaActivityId } },
-    create: { userId, connectionId, ...data },
-    update: { connectionId, ...data, importedAt: new Date() },
+    create: { userId, connectionId, source: StravaActivitySource.STRAVA_API, ...data },
+    update: { connectionId, source: StravaActivitySource.STRAVA_API, ...data, importedAt: new Date() },
   });
 }
 
@@ -450,8 +451,15 @@ stravaRouter.get("/status", requireAuth, async (req, res) => {
 stravaRouter.get("/activities", requireAuth, async (req, res) => {
   const activities = await prisma.stravaActivity.findMany({
     where: { userId: req.userId! },
-    orderBy: { startDate: "desc" },
+    orderBy: [{ startDate: { sort: "desc", nulls: "last" } }, { importedAt: "desc" }],
     take: 50,
+    select: {
+      id: true, userId: true, connectionId: true, stravaActivityId: true, source: true, sourceUrl: true,
+      name: true, sportType: true, startDate: true, distanceMeters: true, movingTimeSeconds: true,
+      elapsedTimeSeconds: true, averageSpeedMps: true, maxSpeedMps: true, totalElevationGainM: true,
+      averageHeartrateBpm: true, maxHeartrateBpm: true, caloriesKcal: true, routePoints: true,
+      imageMimeType: true, importedAt: true,
+    },
   });
   res.json({ data: activities });
 });
