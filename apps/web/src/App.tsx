@@ -11,6 +11,8 @@ import {
 } from "./lib/api";
 import { createSubmissionGate, submitAuthRequest } from "./lib/auth";
 import StravaPanel from "./components/StravaPanel";
+import PlanBuilderModal from "./components/PlanBuilderModal";
+import { selectPlanId } from "./lib/plan-builder";
 
 type User = { id: string; email: string; profile?: { displayName?: string | null; goal?: string } | null };
 type Exercise = { slug: string; name: string; equipment?: string };
@@ -84,6 +86,8 @@ export default function App() {
   const [error, setError] = useState("");
   const [tab, setTab] = useState("Overview");
   const [plans, setPlans] = useState<Plan[]>([]);
+  const [selectedPlanId, setSelectedPlanId] = useState("");
+  const [planBuilderOpen, setPlanBuilderOpen] = useState(false);
   const [sessions, setSessions] = useState<Session[]>([]);
   const [analytics, setAnalytics] = useState<Analytics | null>(null);
   const [summary, setSummary] = useState<Summary | null>(null);
@@ -150,6 +154,10 @@ export default function App() {
   useEffect(() => { if (user) void loadDashboard(); }, [user, loadDashboard]);
 
   useEffect(() => {
+    setSelectedPlanId((current) => selectPlanId(plans.map((plan) => plan.id), current));
+  }, [plans]);
+
+  useEffect(() => {
     if (!user) return;
     try {
       const stored = Number(localStorage.getItem(`obsidian.hydration-goal.${user.id}`));
@@ -160,7 +168,7 @@ export default function App() {
     }
   }, [user?.id]);
 
-  const currentPlan = plans[0];
+  const currentPlan = plans.find((plan) => plan.id === selectedPlanId) ?? plans[0] ?? null;
   const latestWeight = weights[0]?.weightKg ?? summary?.latestWeightKg ?? null;
   const maxVolume = useMemo(() => Math.max(1, ...(analytics?.weeks.map((week) => week.totalVolumeKg) || [1])), [analytics]);
 
@@ -193,13 +201,14 @@ export default function App() {
       try { await fetch(API_URL + "/api/v1/auth/logout", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ refreshToken }) }); } catch { /* local logout still proceeds */ }
     }
     clearTokens();
-    setUser(null); setPlans([]); setSessions([]); setAnalytics(null); setSelectedDay(null);
+    setUser(null); setPlans([]); setSelectedPlanId(""); setSessions([]); setAnalytics(null); setSelectedDay(null);
   }
 
   async function createTemplate() {
     setBusy(true); setError("");
     try {
-      await request("/api/v1/plans/templates/ppl-6", { method: "POST", body: JSON.stringify({}) });
+      const result = await request<{ plan: Plan }>("/api/v1/plans/templates/ppl-6", { method: "POST", body: JSON.stringify({}) });
+      setSelectedPlanId(result.plan.id);
       await loadDashboard(); setNotice("Your six-day training plan is ready.");
     } catch (cause) { setError(cause instanceof Error ? cause.message : "Unable to create plan."); }
     finally { setBusy(false); }
@@ -406,7 +415,7 @@ export default function App() {
             </section>
             <section className="dashboard-grid">
               <div className="panel large-panel"><div className="panel-heading"><div><p className="eyebrow">THIS WEEK</p><h3>Weekly schedule</h3></div><button className="subtle-button" onClick={() => setTab("Training")}>View plan ↗</button></div>
-                {currentPlan ? <div className="week-list">{[...currentPlan.days].sort((a,b) => a.weekday-b.weekday).map((day) => <div className="week-row" key={day.id}><span className="day-name">{weekDays[day.weekday].slice(0,3)}</span><div className="week-track"><strong>{day.title}</strong><small>{day.exercises.length ? day.exercises.length + " exercises" : "Recovery / run day"}</small></div>{day.exercises.length ? <button className="circle-button" onClick={() => { setTab("Training"); openLogger(day); }}>↗</button> : <span className="rest-pill">REST / RUN</span>}</div>)}</div> : <Empty title="No training plan yet" body="Set up your six-day Push / Pull / Legs plan. Sunday is reserved for running or recovery." action={<button className="primary" onClick={createTemplate} disabled={busy}>Create PPL template ↗</button>} /> }
+                {currentPlan ? <div className="week-list">{[...currentPlan.days].sort((a,b) => a.weekday-b.weekday).map((day) => <div className="week-row" key={day.id}><span className="day-name">{weekDays[day.weekday].slice(0,3)}</span><div className="week-track"><strong>{day.title}</strong><small>{day.exercises.length ? day.exercises.length + " exercises" : "Rest / recovery"}</small></div>{day.exercises.length ? <button className="circle-button" onClick={() => { setTab("Training"); openLogger(day); }}>↗</button> : <span className="rest-pill">REST</span>}</div>)}</div> : <Empty title="No training plan yet" body="Build a schedule around your own days and movements, or choose a ready-made plan." action={<div className="empty-actions"><button className="primary" onClick={() => setPlanBuilderOpen(true)}>Build a custom plan ↗</button><button className="outline" onClick={createTemplate} disabled={busy}>Add PPL template</button></div>} /> }
               </div>
               <div className="panel"><div className="panel-heading"><div><p className="eyebrow">RECENT WORKOUTS</p><h3>Workout history</h3></div></div>
                 {sessions.length ? <div className="activity-list">{sessions.slice(0,4).map((session) => <div className="activity-row" key={session.id}><span className="activity-icon">↗</span><div><strong>{session.title}</strong><small>{dateLabel(session.startedAt)} · {session.exercises.length} exercises</small></div></div>)}</div> : <p className="muted empty-inline">Completed workouts will appear here.</p>}
@@ -414,8 +423,12 @@ export default function App() {
             </section>
           </>}
 
-          {tab === "Training" && <section className="panel"><div className="panel-heading"><div><p className="eyebrow">PROGRAMMING</p><h3>Your weekly plan</h3><p className="muted">Your scheduled sessions for the week.</p></div>{!currentPlan && <button className="primary" onClick={createTemplate} disabled={busy}>Create PPL template ↗</button>}</div>
-            {currentPlan ? <div className="training-grid">{[...currentPlan.days].sort((a,b) => a.weekday-b.weekday).map((day) => <article className="day-card" key={day.id}><div className="day-card-top"><span>{weekDays[day.weekday]}</span><span className="day-count">{day.exercises.length ? day.exercises.length + " movements" : "Recovery"}</span></div><h3>{day.title}</h3>{day.exercises.length ? <div className="exercise-list">{day.exercises.map((item) => <div className="exercise-row" key={item.id}><span>{item.exercise.name}</span><small>{item.targetSets} × {item.repMin}–{item.repMax}</small></div>)}</div> : <p className="muted">Keep the day easy. Walk, run or recover.</p>}{day.exercises.length > 0 && <button className="outline full" onClick={() => openLogger(day)}>Log this workout ↗</button>}</article>)}</div> : <Empty title="No plan yet" body="Create a ready-made six-day Push / Pull / Legs template with Sunday reserved for running." action={<button className="primary" onClick={createTemplate} disabled={busy}>Create plan ↗</button>} />}
+          {tab === "Training" && <section className="panel"><div className="panel-heading"><div><p className="eyebrow">PROGRAMMING</p><h3>Your weekly plan</h3><p className="muted">Your scheduled sessions for the week.</p></div></div>
+            <div className="planner-toolbar">
+              {plans.length > 1 ? <label className="plan-select-label">Active plan<select value={currentPlan?.id ?? ""} onChange={(event) => setSelectedPlanId(event.target.value)} aria-label="Select active workout plan">{plans.map((plan) => <option key={plan.id} value={plan.id}>{plan.name}</option>)}</select></label> : currentPlan ? <p className="muted active-plan-name">Active plan · <strong>{currentPlan.name}</strong></p> : null}
+              <div className="planner-actions"><button className="outline" onClick={() => setPlanBuilderOpen(true)}>Create custom plan</button><button className="subtle-button" onClick={createTemplate} disabled={busy}>{busy ? "Adding…" : "Add PPL template"}</button></div>
+            </div>
+            {currentPlan ? <div className="training-grid">{[...currentPlan.days].sort((a,b) => a.weekday-b.weekday).map((day) => <article className="day-card" key={day.id}><div className="day-card-top"><span>{weekDays[day.weekday]}</span><span className="day-count">{day.exercises.length ? day.exercises.length + " movements" : "Recovery"}</span></div><h3>{day.title}</h3>{day.exercises.length ? <div className="exercise-list">{day.exercises.map((item) => <div className="exercise-row" key={item.id}><span>{item.exercise.name}</span><small>{item.targetSets} × {item.repMin}–{item.repMax}</small></div>)}</div> : <p className="muted">Keep the day easy. Walk, run or recover.</p>}{day.exercises.length > 0 && <button className="outline full" onClick={() => openLogger(day)}>Log this workout ↗</button>}</article>)}</div> : <Empty title="No plan yet" body="Create a custom plan around your own training days, or add the optional ready-made template." action={<div className="empty-actions"><button className="primary" onClick={() => setPlanBuilderOpen(true)}>Build a custom plan ↗</button><button className="outline" onClick={createTemplate} disabled={busy}>Add PPL template</button></div>} />}
           </section>}
 
           {tab === "Progress" && <div className="progress-page">
@@ -586,6 +599,12 @@ export default function App() {
         </form>
         <p className="muted modal-note">Completed sets are saved to your training history. Unchecked sets remain recorded as incomplete.</p>
       </section></div>}
+      {planBuilderOpen && <PlanBuilderModal onClose={() => setPlanBuilderOpen(false)} onCreated={(planId) => {
+        setSelectedPlanId(planId);
+        setPlanBuilderOpen(false);
+        void loadDashboard();
+        setNotice("Your custom plan is saved to your account.");
+      }} />}
     </div>
   );
 }
