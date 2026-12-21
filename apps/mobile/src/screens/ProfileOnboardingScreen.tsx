@@ -16,9 +16,9 @@ const goals = [
 const experiences = ["Beginner", "Intermediate", "Advanced"];
 const equipmentOptions = ["Bodyweight", "Dumbbells", "Barbell", "Cable", "Machines", "Resistance bands"];
 
-type Props = { user: AuthUser; onComplete: (user: AuthUser) => void };
+type Props = { user: AuthUser; onComplete: (user: AuthUser) => void; onCancel?: () => void };
 
-export default function ProfileOnboardingScreen({ user, onComplete }: Props) {
+export default function ProfileOnboardingScreen({ user, onComplete, onCancel }: Props) {
   const [name, setName] = useState(user.profile?.displayName ?? "");
   const [height, setHeight] = useState(user.profile?.heightCm ? String(user.profile.heightCm) : "");
   const [goal, setGoal] = useState<string>(user.profile?.goal ?? "GENERAL_FITNESS");
@@ -133,8 +133,9 @@ export default function ProfileOnboardingScreen({ user, onComplete }: Props) {
         </View>
 
         {error ? <Text style={styles.error}>{error}</Text> : null}
+        {onCancel ? <TouchableOpacity disabled={busy} onPress={onCancel} style={[styles.cancelButton, busy && styles.disabled]}><Text style={styles.cancelText}>CANCEL</Text></TouchableOpacity> : null}
         <TouchableOpacity disabled={busy} onPress={() => { void save(); }} style={[styles.button, busy && styles.disabled]}>
-          {busy ? <ActivityIndicator color={colors.bg} /> : <Text style={styles.buttonText}>SAVE PROFILE & CONTINUE  →</Text>}
+          {busy ? <ActivityIndicator color={colors.bg} /> : <Text style={styles.buttonText}>{onCancel ? "SAVE PROFILE  →" : "SAVE PROFILE & CONTINUE  →"}</Text>}
         </TouchableOpacity>
         <Text style={styles.footnote}>Your profile is private to your account. Training suggestions are guidance, not a substitute for professional advice or qualified coaching.</Text>
       </ScrollView>
@@ -170,6 +171,8 @@ const styles = StyleSheet.create({
   error: { color: "#E39B91", fontSize: 11, lineHeight: 16 },
   button: { backgroundColor: colors.gold, borderRadius: 9, minHeight: 48, alignItems: "center", justifyContent: "center", padding: 14 },
   disabled: { opacity: 0.65 },
+  cancelButton: { minHeight: 44, alignItems: "center", justifyContent: "center", borderRadius: 9, borderWidth: 1, borderColor: colors.line },
+  cancelText: { color: colors.muted, fontSize: 10, fontWeight: "700", letterSpacing: 1 },
   buttonText: { color: colors.bg, fontSize: 10, fontWeight: "800", letterSpacing: 1.1 },
   footnote: { color: "#73777D", fontSize: 9, lineHeight: 15, textAlign: "center" },
 });

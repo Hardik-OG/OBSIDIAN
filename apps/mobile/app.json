@@ -30,6 +30,7 @@
     },
     "plugins": [
       "expo-secure-store",
+      ["expo-notifications", { "sounds": ["./assets/sounds/obsidian-water-drop.wav"] }],
       [
         "expo-splash-screen",
         {

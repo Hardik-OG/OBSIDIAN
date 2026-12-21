@@ -104,7 +104,9 @@ export function createWorkoutDraft(
   day: PlanDay,
   startedAt = new Date().toISOString(),
   requestKey = makeRequestKey(),
+  history: WorkoutSession[] = [],
 ): WorkoutDraft {
+  const sessions = [...history].sort((left, right) => new Date(right.startedAt).getTime() - new Date(left.startedAt).getTime());
   return {
     requestKey,
     planId: plan.id,
@@ -118,11 +120,26 @@ export function createWorkoutDraft(
         planned,
         sets: Array.from({ length: planned.targetSets }, () => ({
           reps: String(planned.repMin),
-          weightKg: "",
+          weightKg: String(lastExercisePerformance(sessions, planned.exercise.slug)?.weightKg ?? ""),
           completed: false,
         })),
       })),
   };
+}
+
+export function lastExercisePerformance(
+  history: WorkoutSession[],
+  exerciseSlug: string,
+): { weightKg: number; reps: number | null; sessionStartedAt: string } | null {
+  const sessions = [...history].sort((left, right) => new Date(right.startedAt).getTime() - new Date(left.startedAt).getTime());
+  for (const session of sessions) {
+    const exercise = session.exercises.find((item) => item.exercise.slug === exerciseSlug);
+    if (!exercise) continue;
+    const sets = [...exercise.sets].sort((left, right) => right.setNumber - left.setNumber);
+    const set = sets.find((item) => item.completed && item.weightKg !== null && Number.isFinite(item.weightKg));
+    if (set && set.weightKg !== null) return { weightKg: set.weightKg, reps: set.reps, sessionStartedAt: session.startedAt };
+  }
+  return null;
 }
 
 export function validateWorkoutDraft(draft: WorkoutDraft): string | null {

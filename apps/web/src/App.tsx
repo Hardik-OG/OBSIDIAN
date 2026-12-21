@@ -89,6 +89,7 @@ export default function App() {
   const [summary, setSummary] = useState<Summary | null>(null);
   const [weights, setWeights] = useState<WeightEntry[]>([]);
   const [water, setWater] = useState<WaterData>({ totalMl: 0, data: [] });
+  const [hydrationGoalMl, setHydrationGoalMl] = useState(2_500);
   const [stravaCallbackStatus, setStravaCallbackStatus] = useState<string | null>(null);
   const [weightInput, setWeightInput] = useState("");
   const [selectedDay, setSelectedDay] = useState<PlanDay | null>(null);
@@ -147,6 +148,17 @@ export default function App() {
   }, []);
 
   useEffect(() => { if (user) void loadDashboard(); }, [user, loadDashboard]);
+
+  useEffect(() => {
+    if (!user) return;
+    try {
+      const stored = Number(localStorage.getItem(`obsidian.hydration-goal.${user.id}`));
+      if (Number.isInteger(stored) && stored >= 500 && stored <= 7_000) setHydrationGoalMl(stored);
+      else setHydrationGoalMl(2_500);
+    } catch {
+      setHydrationGoalMl(2_500);
+    }
+  }, [user?.id]);
 
   const currentPlan = plans[0];
   const latestWeight = weights[0]?.weightKg ?? summary?.latestWeightKg ?? null;
@@ -315,6 +327,14 @@ export default function App() {
     } catch (cause) { setError(cause instanceof Error ? cause.message : "Unable to log water."); }
   }
 
+  function adjustHydrationGoal(delta: number) {
+    const next = Math.max(500, Math.min(7_000, hydrationGoalMl + delta));
+    setHydrationGoalMl(next);
+    if (user) {
+      try { localStorage.setItem(`obsidian.hydration-goal.${user.id}`, String(next)); } catch { setNotice("Hydration goal changed for this visit but could not be saved by the browser."); }
+    }
+  }
+
   async function addWeight(event: FormEvent) {
     event.preventDefault();
     const value = Number(weightInput);
@@ -469,7 +489,7 @@ export default function App() {
           </div>}
 
           {tab === "Body & hydration" && <div className="body-grid"><section className="panel"><p className="eyebrow">BODY WEIGHT</p><h3>Your recorded weigh-ins.</h3><form className="inline-form" onSubmit={addWeight}><label>Weight (kg)<input type="number" min="20" max="400" step="0.1" value={weightInput} onChange={(e) => setWeightInput(e.target.value)} placeholder="e.g. 80.0" required /></label><button className="primary">Save entry ↗</button></form><div className="record-list">{weights.slice(0,12).map((entry) => <div className="record-row" key={entry.id}><span>{dateLabel(entry.measuredAt)}</span><strong>{entry.weightKg} kg</strong></div>)}</div>{!weights.length && <p className="muted empty-inline">Your body-weight history will appear here.</p>}</section>
-            <section className="panel hydration-panel"><p className="eyebrow">HYDRATION</p><h3>Water intake today.</h3><div className="water-total"><strong>{(water.totalMl / 1000).toFixed(2)}</strong><span>litres logged today</span></div><div className="water-meter"><span style={{ width: Math.min(100, water.totalMl / 3000 * 100) + "%" }} /></div><p className="muted">The bar uses 3.0 L as a reference point.</p><div className="water-actions"><button className="outline" onClick={() => void addWater(250)}>+ 250 ml</button><button className="outline" onClick={() => void addWater(500)}>+ 500 ml</button><button className="outline" onClick={() => void addWater(750)}>+ 750 ml</button></div><div className="record-list">{water.data.slice(-6).reverse().map((entry) => <div className="record-row" key={entry.id}><span>{new Date(entry.loggedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</span><strong>{entry.amountMl} ml</strong></div>)}</div></section></div>}
+            <section className="panel hydration-panel"><p className="eyebrow">HYDRATION</p><h3>Water intake today.</h3><div className="water-total"><strong>{(water.totalMl / 1000).toFixed(2)}</strong><span>of {(hydrationGoalMl / 1000).toFixed(2)} litres</span></div><div className="water-meter"><span style={{ width: Math.min(100, water.totalMl / hydrationGoalMl * 100) + "%" }} /></div><p className="muted">{Math.max(0, hydrationGoalMl - water.totalMl).toLocaleString()} ml remaining · {Math.min(100, Math.round(water.totalMl / hydrationGoalMl * 100))}% of goal</p><div className="water-actions"><button className="outline" disabled={hydrationGoalMl <= 500} onClick={() => adjustHydrationGoal(-250)} aria-label="Lower daily hydration goal">Goal −250 ml</button><button className="outline" disabled={hydrationGoalMl >= 7_000} onClick={() => adjustHydrationGoal(250)} aria-label="Raise daily hydration goal">Goal +250 ml</button></div><div className="water-actions"><button className="outline" onClick={() => void addWater(250)}>+ 250 ml</button><button className="outline" onClick={() => void addWater(500)}>+ 500 ml</button><button className="outline" onClick={() => void addWater(750)}>+ 750 ml</button></div><p className="muted">Water entries sync to your account. This browser stores the goal locally; it does not sync across devices yet.</p><div className="record-list">{water.data.slice(-6).reverse().map((entry) => <div className="record-row" key={entry.id}><span>{new Date(entry.loggedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</span><strong>{entry.amountMl} ml</strong></div>)}</div></section></div>}
 
           {tab === "Running" && <StravaPanel
             callbackStatus={stravaCallbackStatus}

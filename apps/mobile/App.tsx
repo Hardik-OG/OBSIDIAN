@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
 import * as FileSystem from "expo-file-system/legacy";
+import * as Notifications from "expo-notifications";
 import { useShareIntent } from "expo-share-intent";
 import AuthScreen from "./src/screens/AuthScreen";
 import ActivityImportScreen, { type SharedActivity, type SharedActivityFile } from "./src/screens/ActivityImportScreen";
@@ -10,6 +11,17 @@ import StravaScreen from "./src/screens/StravaScreen";
 import TrainingScreen from "./src/screens/TrainingScreen";
 import { ApiError, type AuthUser, apiRequest, restoreSession, signOut } from "./src/lib/api";
 import type { WorkoutSession } from "./src/lib/workout-plan";
+import { DEFAULT_HYDRATION_PREFERENCES, hydrationProgress, type HydrationPreferences } from "./src/lib/hydration";
+import { DEFAULT_FEEDBACK_PREFERENCES, type FeedbackPreferences } from "./src/lib/feedback-settings";
+import { loadFeedbackPreferences, playFeedback, releaseFeedbackPlayer, saveFeedbackPreferences, testHaptics, testSound } from "./src/lib/feedback";
+import {
+  cancelHydrationReminders,
+  HYDRATION_REMINDER_MARKER,
+  loadHydrationPreferences,
+  requestHydrationReminderPermission,
+  saveHydrationPreferences,
+  syncHydrationReminders,
+} from "./src/lib/hydration-reminders";
 import {
   Image, ScrollView, StatusBar, StyleSheet, Text, TextInput, TouchableOpacity,
   View,
@@ -36,6 +48,13 @@ export default function App() {
   const [tab, setTab] = useState<Tab>("Today");
   const [workoutOpen, setWorkoutOpen] = useState(false);
   const [water, setWater] = useState(0);
+  const [hydrationPreferences, setHydrationPreferences] = useState<HydrationPreferences>({ ...DEFAULT_HYDRATION_PREFERENCES });
+  const [hydrationSettingsReady, setHydrationSettingsReady] = useState(false);
+  const [hydrationSettingsBusy, setHydrationSettingsBusy] = useState(false);
+  const [hydrationStatus, setHydrationStatus] = useState("");
+  const [feedbackPreferences, setFeedbackPreferences] = useState<FeedbackPreferences>({ ...DEFAULT_FEEDBACK_PREFERENCES });
+  const [feedbackStatus, setFeedbackStatus] = useState("");
+  const [feedbackBusy, setFeedbackBusy] = useState(false);
   const [user, setUser] = useState<AuthUser | null>(null);
   const [bootstrapping, setBootstrapping] = useState(true);
   const [planBuilderOpen, setPlanBuilderOpen] = useState(false);
@@ -49,6 +68,7 @@ export default function App() {
   const [recentError, setRecentError] = useState("");
   const [sharedActivity, setSharedActivity] = useState<SharedActivity | null>(null);
   const [activityRefreshSignal, setActivityRefreshSignal] = useState(0);
+  const [profileEditing, setProfileEditing] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -108,6 +128,46 @@ export default function App() {
   }, [hasShareIntent, shareReady, shareIntent, shareError, resetShareIntent]);
 
   useEffect(() => {
+    const subscription = Notifications.addNotificationResponseReceivedListener((response) => {
+      const data = response.notification.request.content.data;
+      if (data?.feature === HYDRATION_REMINDER_MARKER) setTab("Today");
+    });
+    return () => subscription.remove();
+  }, []);
+
+  useEffect(() => {
+    if (!user) {
+      setHydrationSettingsReady(false);
+      void cancelHydrationReminders();
+      return;
+    }
+    let active = true;
+    setHydrationSettingsReady(false);
+    void loadHydrationPreferences(user.id).then((preferences) => {
+      if (!active) return;
+      setHydrationPreferences(preferences);
+      setHydrationSettingsReady(true);
+    });
+    void loadFeedbackPreferences(user.id).then((preferences) => {
+      if (active) setFeedbackPreferences(preferences);
+    });
+    return () => {
+      active = false;
+      void cancelHydrationReminders();
+      releaseFeedbackPlayer();
+    };
+  }, [user?.id]);
+
+  useEffect(() => {
+    if (!user || !hydrationSettingsReady) return;
+    void syncHydrationReminders(hydrationPreferences, water, feedbackPreferences.notificationSoundEnabled).then((ok) => {
+      if (!ok && hydrationPreferences.remindersEnabled) {
+        setHydrationStatus("Notifications are unavailable. Check notification permission in device settings.");
+      }
+    });
+  }, [user?.id, hydrationSettingsReady, hydrationPreferences, water, feedbackPreferences.notificationSoundEnabled]);
+
+  useEffect(() => {
     if (!user) return;
     let active = true;
     apiRequest<{ totalMl: number }>("/api/v1/metrics/hydration/today")
@@ -137,8 +197,54 @@ export default function App() {
         body: JSON.stringify({ amountMl }),
       });
       setWater((current) => current + result.entry.amountMl);
+      const goalReached = water < hydrationPreferences.dailyGoalMl && water + result.entry.amountMl >= hydrationPreferences.dailyGoalMl;
+      void playFeedback("hydration", goalReached ? "complete" : "success");
     } catch {
       setWaterError("Hydration could not be saved. Check the API connection.");
+    }
+  };
+  const updateHydrationPreferences = async (patch: Partial<HydrationPreferences>) => {
+    if (!user || hydrationSettingsBusy) return;
+    setHydrationSettingsBusy(true);
+    setHydrationStatus("");
+    const previous = hydrationPreferences;
+    let next = { ...previous, ...patch };
+    if (patch.remindersEnabled === true && !previous.remindersEnabled) {
+      const permissionGranted = await requestHydrationReminderPermission(feedbackPreferences.notificationSoundEnabled);
+      if (!permissionGranted) {
+        next = { ...next, remindersEnabled: false };
+        setHydrationPreferences(next);
+        setHydrationStatus("Notifications are off. Allow OBSIDIAN notifications in device settings to turn reminders on.");
+        setHydrationSettingsBusy(false);
+        return;
+      }
+    }
+    setHydrationPreferences(next);
+    try {
+      await saveHydrationPreferences(user.id, next);
+      setHydrationStatus("Hydration settings saved on this device.");
+    } catch {
+      setHydrationPreferences(previous);
+      setHydrationStatus("Settings could not be saved. Try again.");
+    } finally {
+      setHydrationSettingsBusy(false);
+    }
+  };
+  const updateFeedbackPreferences = async (patch: Partial<FeedbackPreferences>) => {
+    if (!user || feedbackBusy) return;
+    setFeedbackBusy(true);
+    setFeedbackStatus("");
+    const previous = feedbackPreferences;
+    const next = { ...previous, ...patch };
+    setFeedbackPreferences(next);
+    try {
+      await saveFeedbackPreferences(user.id, next);
+      setFeedbackStatus("Sound and haptic settings saved on this device.");
+    } catch {
+      setFeedbackPreferences(previous);
+      setFeedbackStatus("Settings could not be saved. Try again.");
+    } finally {
+      setFeedbackBusy(false);
     }
   };
   const saveBodyWeight = async () => {
@@ -217,9 +323,49 @@ export default function App() {
 
   const renderProfile = () => <ScrollView contentContainerStyle={styles.content}>
     <Text style={styles.eyebrow}>PREFERENCES</Text><Text style={styles.h1}>Your profile</Text>
-    <View style={styles.card}><Text style={styles.cardEyebrow}>FITNESS GOAL</Text>{["Muscle building","Strength","Fat loss","General fitness"].map((goal) => <TouchableOpacity style={styles.profileOption} key={goal}><Text style={styles.dayTitle}>{goal}</Text><Text style={styles.mutedSmall}>›</Text></TouchableOpacity>)}</View>
-    <View style={styles.card}><Text style={styles.cardEyebrow}>ACCOUNT</Text><Text style={styles.dayTitle}>{user?.profile?.displayName || "OBSIDIAN member"}</Text><Text style={styles.dayDetail}>{user?.email}</Text><Action label="SIGN OUT" secondary onPress={() => { void handleSignOut(); }} /></View>
-    <Text style={styles.smallNote}>Your profile, account and plan settings will be saved to your private account after the API integration milestone.</Text>
+    <View style={styles.card}><Text style={styles.cardEyebrow}>TRAINING PROFILE</Text><Text style={styles.dayTitle}>{user?.profile?.displayName || "OBSIDIAN member"}</Text><Text style={styles.dayDetail}>{user?.profile?.goal?.replaceAll("_", " ") ?? "General fitness"} · {user?.profile?.trainingDays ?? 4} days per week</Text><Text style={styles.dayDetail}>Height · {user?.profile?.heightCm ? `${user.profile.heightCm} cm` : "Not set"}</Text><Text style={styles.dayDetail}>Experience · {user?.profile?.experience || "Not set"}</Text><Text style={styles.dayDetail}>Equipment · {user?.profile?.equipment?.join(", ") || "Not set"}</Text><Action label="EDIT PROFILE" onPress={() => setProfileEditing(true)} /></View>
+    <View style={styles.card}><Text style={styles.cardEyebrow}>ACCOUNT</Text><Text style={styles.dayTitle}>{user?.email}</Text><Action label="SIGN OUT" secondary onPress={() => { void handleSignOut(); }} /></View>
+    <View style={styles.card}>
+      <Text style={styles.cardEyebrow}>HYDRATION</Text>
+      <Text style={styles.dayTitle}>Daily goal · {hydrationPreferences.dailyGoalMl.toLocaleString()} ml</Text>
+      <View style={styles.preferenceActions}>
+        <TouchableOpacity disabled={hydrationSettingsBusy || hydrationPreferences.dailyGoalMl <= 500} accessibilityRole="button" accessibilityLabel="Lower hydration goal by 250 millilitres" onPress={() => { void updateHydrationPreferences({ dailyGoalMl: hydrationPreferences.dailyGoalMl - 250 }); }} style={styles.preferenceButton}><Text style={styles.preferenceText}>− 250 ml</Text></TouchableOpacity>
+        <TouchableOpacity disabled={hydrationSettingsBusy || hydrationPreferences.dailyGoalMl >= 7_000} accessibilityRole="button" accessibilityLabel="Raise hydration goal by 250 millilitres" onPress={() => { void updateHydrationPreferences({ dailyGoalMl: hydrationPreferences.dailyGoalMl + 250 }); }} style={styles.preferenceButton}><Text style={styles.preferenceText}>+ 250 ml</Text></TouchableOpacity>
+      </View>
+      <TouchableOpacity disabled={hydrationSettingsBusy} accessibilityRole="switch" accessibilityState={{ checked: hydrationPreferences.remindersEnabled }} onPress={() => { void updateHydrationPreferences({ remindersEnabled: !hydrationPreferences.remindersEnabled }); }} style={styles.preferenceOption}>
+        <Text style={styles.dayTitle}>Native hydration reminders</Text><Text style={styles.preferenceValue}>{hydrationPreferences.remindersEnabled ? "ON" : "OFF"}</Text>
+      </TouchableOpacity>
+      <Text style={styles.dayDetail}>Reminders run from {hydrationPreferences.reminderStartHour}:00 to {hydrationPreferences.reminderEndHour}:00 local time. Outside this window is quiet time.</Text>
+      <Text style={styles.cardEyebrow}>REMINDER INTERVAL</Text>
+      <View style={styles.preferenceActions}>{[1, 2, 3, 4, 6].map((hours) => <TouchableOpacity key={hours} disabled={hydrationSettingsBusy} accessibilityRole="button" accessibilityState={{ selected: hydrationPreferences.reminderIntervalHours === hours }} onPress={() => { void updateHydrationPreferences({ reminderIntervalHours: hours }); }} style={[styles.preferenceButton, hydrationPreferences.reminderIntervalHours === hours && styles.preferenceButtonActive]}><Text style={[styles.preferenceText, hydrationPreferences.reminderIntervalHours === hours && styles.preferenceTextActive]}>{hours}h</Text></TouchableOpacity>)}</View>
+      <View style={styles.preferenceActions}>
+        <View style={styles.dayInfo}><Text style={styles.dayTitle}>Start · {hydrationPreferences.reminderStartHour}:00</Text><Text style={styles.dayDetail}>Quiet hours begin before this time.</Text></View>
+        <TouchableOpacity disabled={hydrationSettingsBusy || hydrationPreferences.reminderStartHour <= 5} accessibilityRole="button" accessibilityLabel="Move reminder start earlier" onPress={() => { void updateHydrationPreferences({ reminderStartHour: hydrationPreferences.reminderStartHour - 1 }); }} style={styles.preferenceButton}><Text style={styles.preferenceText}>−</Text></TouchableOpacity>
+        <TouchableOpacity disabled={hydrationSettingsBusy || hydrationPreferences.reminderStartHour >= hydrationPreferences.reminderEndHour - 1} accessibilityRole="button" accessibilityLabel="Move reminder start later" onPress={() => { void updateHydrationPreferences({ reminderStartHour: hydrationPreferences.reminderStartHour + 1 }); }} style={styles.preferenceButton}><Text style={styles.preferenceText}>+</Text></TouchableOpacity>
+      </View>
+      <View style={styles.preferenceActions}>
+        <View style={styles.dayInfo}><Text style={styles.dayTitle}>End · {hydrationPreferences.reminderEndHour}:00</Text><Text style={styles.dayDetail}>Quiet hours begin after this time.</Text></View>
+        <TouchableOpacity disabled={hydrationSettingsBusy || hydrationPreferences.reminderEndHour <= hydrationPreferences.reminderStartHour + 1} accessibilityRole="button" accessibilityLabel="Move reminder end earlier" onPress={() => { void updateHydrationPreferences({ reminderEndHour: hydrationPreferences.reminderEndHour - 1 }); }} style={styles.preferenceButton}><Text style={styles.preferenceText}>−</Text></TouchableOpacity>
+        <TouchableOpacity disabled={hydrationSettingsBusy || hydrationPreferences.reminderEndHour >= 23} accessibilityRole="button" accessibilityLabel="Move reminder end later" onPress={() => { void updateHydrationPreferences({ reminderEndHour: hydrationPreferences.reminderEndHour + 1 }); }} style={styles.preferenceButton}><Text style={styles.preferenceText}>+</Text></TouchableOpacity>
+      </View>
+      <TouchableOpacity disabled={hydrationSettingsBusy} accessibilityRole="switch" accessibilityState={{ checked: hydrationPreferences.stopRemindersAtGoal }} onPress={() => { void updateHydrationPreferences({ stopRemindersAtGoal: !hydrationPreferences.stopRemindersAtGoal }); }} style={styles.preferenceOption}>
+        <Text style={styles.dayTitle}>Stop after reaching goal</Text><Text style={styles.preferenceValue}>{hydrationPreferences.stopRemindersAtGoal ? "ON" : "OFF"}</Text>
+      </TouchableOpacity>
+      {hydrationStatus ? <Text accessibilityRole="alert" style={styles.smallNote}>{hydrationStatus}</Text> : null}
+      <Text style={styles.smallNote}>Hydration entries sync with your account. Goal and notification settings are stored on this device and do not sync to web or other devices yet.</Text>
+    </View>
+    <View style={styles.card}>
+      <Text style={styles.cardEyebrow}>SOUND & HAPTICS</Text>
+      <Text style={styles.dayDetail}>Sound is a short original OBSIDIAN water-drop tone. Device silent mode and notification settings can still override playback.</Text>
+      <TouchableOpacity disabled={feedbackBusy} accessibilityRole="switch" accessibilityState={{ checked: feedbackPreferences.soundEnabled }} onPress={() => { void updateFeedbackPreferences({ soundEnabled: !feedbackPreferences.soundEnabled }); }} style={styles.preferenceOption}><Text style={styles.dayTitle}>In-app sound</Text><Text style={styles.preferenceValue}>{feedbackPreferences.soundEnabled ? "ON" : "OFF"}</Text></TouchableOpacity>
+      <TouchableOpacity disabled={feedbackBusy} accessibilityRole="switch" accessibilityState={{ checked: feedbackPreferences.hapticsEnabled }} onPress={() => { void updateFeedbackPreferences({ hapticsEnabled: !feedbackPreferences.hapticsEnabled }); }} style={styles.preferenceOption}><Text style={styles.dayTitle}>Haptic feedback</Text><Text style={styles.preferenceValue}>{feedbackPreferences.hapticsEnabled ? "ON" : "OFF"}</Text></TouchableOpacity>
+      <TouchableOpacity disabled={feedbackBusy} accessibilityRole="switch" accessibilityState={{ checked: feedbackPreferences.workoutFeedbackEnabled }} onPress={() => { void updateFeedbackPreferences({ workoutFeedbackEnabled: !feedbackPreferences.workoutFeedbackEnabled }); }} style={styles.preferenceOption}><Text style={styles.dayTitle}>Workout feedback</Text><Text style={styles.preferenceValue}>{feedbackPreferences.workoutFeedbackEnabled ? "ON" : "OFF"}</Text></TouchableOpacity>
+      <TouchableOpacity disabled={feedbackBusy} accessibilityRole="switch" accessibilityState={{ checked: feedbackPreferences.hydrationFeedbackEnabled }} onPress={() => { void updateFeedbackPreferences({ hydrationFeedbackEnabled: !feedbackPreferences.hydrationFeedbackEnabled }); }} style={styles.preferenceOption}><Text style={styles.dayTitle}>Hydration feedback</Text><Text style={styles.preferenceValue}>{feedbackPreferences.hydrationFeedbackEnabled ? "ON" : "OFF"}</Text></TouchableOpacity>
+      <TouchableOpacity disabled={feedbackBusy} accessibilityRole="switch" accessibilityState={{ checked: feedbackPreferences.notificationSoundEnabled }} onPress={() => { void updateFeedbackPreferences({ notificationSoundEnabled: !feedbackPreferences.notificationSoundEnabled }); }} style={styles.preferenceOption}><Text style={styles.dayTitle}>Reminder notification sound</Text><Text style={styles.preferenceValue}>{feedbackPreferences.notificationSoundEnabled ? "DROP" : "SYSTEM"}</Text></TouchableOpacity>
+      <View style={styles.preferenceActions}><TouchableOpacity disabled={feedbackBusy || !feedbackPreferences.soundEnabled} accessibilityRole="button" onPress={() => { void testSound(); }} style={styles.preferenceButton}><Text style={styles.preferenceText}>TEST SOUND</Text></TouchableOpacity><TouchableOpacity disabled={feedbackBusy || !feedbackPreferences.hapticsEnabled} accessibilityRole="button" onPress={() => { void testHaptics(); }} style={styles.preferenceButton}><Text style={styles.preferenceText}>TEST HAPTIC</Text></TouchableOpacity></View>
+      {feedbackStatus ? <Text accessibilityRole="alert" style={styles.smallNote}>{feedbackStatus}</Text> : null}
+      <Text style={styles.smallNote}>Preferences are stored on this device. Notification sound uses a new Android channel so the operating system can retain your channel choice.</Text>
+    </View>
   </ScrollView>;
 
   if (bootstrapping) {
@@ -227,6 +373,9 @@ export default function App() {
   }
   if (!user) {
     return <AuthScreen onAuthenticated={setUser} />;
+  }
+  if (profileEditing) {
+    return <ProfileOnboardingScreen user={user} onComplete={(nextUser) => { setUser(nextUser); setProfileEditing(false); }} onCancel={() => setProfileEditing(false)} />;
   }
   if (user.profile?.heightCm == null) {
     return <ProfileOnboardingScreen user={user} onComplete={setUser} />;
@@ -251,8 +400,11 @@ export default function App() {
     {tab === "Today" || tab === "Plan" ? <TrainingScreen
       view={tab === "Plan" ? "plan" : "today"}
       waterMl={water}
+      waterGoalMl={hydrationPreferences.dailyGoalMl}
       waterError={waterError}
       onAddWater={() => { void addWater(250); }}
+      recentSessions={recentSessions}
+      userId={user.id}
       onCreatePlan={() => setPlanBuilderOpen(true)}
       onWorkoutStateChange={setWorkoutOpen}
       onSessionSaved={handleSessionSaved}
@@ -327,6 +479,13 @@ const styles = StyleSheet.create({
   profileOption: { flexDirection: "row", paddingVertical: 15, justifyContent: "space-between", borderBottomWidth: 1, borderBottomColor: "#292C30" },
   historyRow: { flexDirection: "row", alignItems: "center", gap: 10, borderTopWidth: 1, borderTopColor: palette.line, paddingVertical: 12 },
   historySets: { color: palette.gold, fontSize: 10, fontWeight: "700" },
+  preferenceActions: { flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: 8, paddingVertical: 8 },
+  preferenceButton: { minWidth: 44, minHeight: 42, paddingHorizontal: 11, paddingVertical: 9, alignItems: "center", justifyContent: "center", backgroundColor: palette.panel2, borderWidth: 1, borderColor: palette.line, borderRadius: 8, opacity: 1 },
+  preferenceButtonActive: { borderColor: palette.gold, backgroundColor: "#30291E" },
+  preferenceText: { color: palette.ivory, fontSize: 10, fontWeight: "700" },
+  preferenceTextActive: { color: palette.gold },
+  preferenceOption: { minHeight: 50, borderTopWidth: 1, borderTopColor: palette.line, flexDirection: "row", justifyContent: "space-between", alignItems: "center", paddingVertical: 8 },
+  preferenceValue: { color: palette.gold, fontSize: 10, fontWeight: "800", letterSpacing: 1 },
   timerCard: { backgroundColor: palette.panel, borderWidth: 1, borderColor: palette.line, padding: 17, borderRadius: 14, flexDirection: "row", justifyContent: "space-between" },
   timer: { color: palette.ivory, fontSize: 25, fontWeight: "700", marginTop: 6, fontVariant: ["tabular-nums"] },
   restCard: { backgroundColor: palette.panel2, borderColor: palette.gold, borderWidth: 1, borderRadius: 12, padding: 14, flexDirection: "row", justifyContent: "space-between", alignItems: "center" },

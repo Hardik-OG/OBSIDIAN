@@ -1,7 +1,12 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { AppState } from "react-native";
 import {
   ActivityIndicator,
   Alert,
+  FlatList,
+  KeyboardAvoidingView,
+  Modal,
+  Platform,
   ScrollView,
   StyleSheet,
   Text,
@@ -10,9 +15,14 @@ import {
   View,
 } from "react-native";
 import { ApiError, apiRequest } from "../lib/api";
+import { hydrationProgress } from "../lib/hydration";
+import { playFeedback, playSelectionFeedback } from "../lib/feedback";
+import { clearWorkoutDraft, loadWorkoutDraft, saveWorkoutDraft } from "../lib/workout-draft-storage";
+import { formatWheelWeight, weightAtWheelIndex, weightWheelIndex, WEIGHT_WHEEL_VALUES } from "../lib/weight-wheel";
 import {
   buildWorkoutPayload,
   createWorkoutDraft,
+  lastExercisePerformance,
   nextScheduledWorkout,
   summarizeWorkout,
   validateWorkoutDraft,
@@ -40,12 +50,15 @@ const weekdays = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Frida
 type Props = {
   view: "today" | "plan";
   waterMl: number;
+  waterGoalMl: number;
   waterError: string;
   onAddWater: () => void;
   onCreatePlan: () => void;
   onWorkoutStateChange: (active: boolean) => void;
   onSessionSaved: (session: WorkoutSession) => void;
   onReturnToToday: () => void;
+  recentSessions: WorkoutSession[];
+  userId: string;
 };
 
 function Action({
@@ -74,23 +87,99 @@ function Action({
 
 function HydrationCard({
   waterMl,
+  waterGoalMl,
   waterError,
   onAddWater,
 }: {
   waterMl: number;
+  waterGoalMl: number;
   waterError: string;
   onAddWater: () => void;
 }) {
+  const progress = hydrationProgress(waterMl, waterGoalMl);
   return (
     <View style={styles.waterCard}>
       <View style={styles.waterInfo}>
         <Text style={styles.cardEyebrow}>HYDRATION</Text>
-        <Text style={styles.waterTitle}>{waterMl.toLocaleString()} ml <Text style={styles.muted}>logged today</Text></Text>
+        <Text style={styles.waterTitle}>{progress.totalMl.toLocaleString()} / {progress.goalMl.toLocaleString()} ml</Text>
+        <Text style={styles.dayDetail}>{progress.goalReached ? "Daily goal reached" : `${progress.remainingMl.toLocaleString()} ml remaining`}</Text>
+        <View accessibilityRole="progressbar" accessibilityValue={{ min: 0, max: 100, now: progress.percent }} style={styles.waterTrack}><View style={[styles.waterFill, { width: `${progress.percent}%` }]} /></View>
         {waterError ? <Text accessibilityRole="alert" style={styles.errorText}>{waterError}</Text> : null}
       </View>
       <Action label="+ 250 ml" secondary onPress={onAddWater} />
     </View>
   );
+}
+
+function WeightWheelSheet({
+  initialWeightKg,
+  onClose,
+  onSelect,
+}: {
+  initialWeightKg: number;
+  onClose: () => void;
+  onSelect: (weightKg: number) => void;
+}) {
+  const initialIndex = weightWheelIndex(initialWeightKg);
+  const [selectedIndex, setSelectedIndex] = useState(initialIndex);
+  const listRef = useRef<FlatList<number>>(null);
+
+  useEffect(() => {
+    const timer = setTimeout(() => listRef.current?.scrollToOffset({ offset: initialIndex * 44, animated: false }), 0);
+    return () => clearTimeout(timer);
+  }, [initialIndex]);
+
+  const selectAtOffset = (offset: number) => {
+    const next = weightWheelIndex((offset / 44) * 0.5);
+    if (next !== selectedIndex) {
+      setSelectedIndex(next);
+      void playSelectionFeedback();
+    }
+  };
+
+  return <Modal visible transparent animationType="slide" onRequestClose={onClose}>
+    <View style={styles.weightBackdrop}>
+      <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : undefined} style={styles.weightSheetKeyboard}>
+        <View style={styles.weightSheet}>
+          <View style={styles.weightSheetHeading}>
+            <View><Text style={styles.cardEyebrow}>LOAD SELECTOR · KG</Text><Text style={styles.weightSheetTitle}>Set your weight</Text></View>
+            <TouchableOpacity accessibilityRole="button" accessibilityLabel="Close weight selector" onPress={onClose} style={styles.weightClose}><Text style={styles.weightCloseText}>×</Text></TouchableOpacity>
+          </View>
+          <Text style={styles.weightSelected}>{formatWheelWeight(weightAtWheelIndex(selectedIndex))} <Text style={styles.dayDetail}>kg</Text></Text>
+          <View style={styles.weightWheelFrame}>
+            <FlatList
+              ref={listRef}
+              data={WEIGHT_WHEEL_VALUES}
+              keyExtractor={(value) => String(value)}
+              getItemLayout={(_, index) => ({ length: 44, offset: 88 + index * 44, index })}
+              contentContainerStyle={styles.weightWheelContent}
+              initialNumToRender={9}
+              maxToRenderPerBatch={11}
+              windowSize={9}
+              showsVerticalScrollIndicator={false}
+              snapToInterval={44}
+              decelerationRate="fast"
+              onScrollEndDrag={(event) => selectAtOffset(event.nativeEvent.contentOffset.y)}
+              onMomentumScrollEnd={(event) => selectAtOffset(event.nativeEvent.contentOffset.y)}
+              onScrollToIndexFailed={() => { listRef.current?.scrollToOffset({ offset: initialIndex * 44, animated: false }); }}
+              renderItem={({ item, index }) => {
+                const distance = Math.abs(index - selectedIndex);
+                return <View style={styles.weightWheelItem}>
+                  <Text style={[styles.weightWheelValue, distance === 0 && styles.weightWheelValueSelected, distance > 2 && styles.weightWheelValueFaded]}>{formatWheelWeight(item)}</Text>
+                </View>;
+              }}
+            />
+            <View pointerEvents="none" style={styles.weightWheelSelection} />
+          </View>
+          <Text style={styles.smallNote}>Scroll vertically to snap in 0.5 kg increments, or keep using the manual field.</Text>
+          <View style={styles.weightSheetActions}>
+            <Action label="CANCEL" secondary onPress={onClose} />
+            <Action label={`USE ${formatWheelWeight(weightAtWheelIndex(selectedIndex))} KG`} onPress={() => { onSelect(weightAtWheelIndex(selectedIndex)); onClose(); }} />
+          </View>
+        </View>
+      </KeyboardAvoidingView>
+    </View>
+  </Modal>;
 }
 
 function formatDuration(totalSeconds: number): string {
@@ -110,12 +199,15 @@ function formatTarget(day: PlanDay): string {
 export default function TrainingScreen({
   view,
   waterMl,
+  waterGoalMl,
   waterError,
   onAddWater,
   onCreatePlan,
   onWorkoutStateChange,
   onSessionSaved,
   onReturnToToday,
+  recentSessions,
+  userId,
 }: Props) {
   const [plans, setPlans] = useState<SavedPlan[]>([]);
   const [plansLoading, setPlansLoading] = useState(true);
@@ -129,8 +221,14 @@ export default function TrainingScreen({
   const [finishBusy, setFinishBusy] = useState(false);
   const [finishError, setFinishError] = useState("");
   const [restRemaining, setRestRemaining] = useState(0);
+  const [restEndsAt, setRestEndsAt] = useState<number | null>(null);
+  const [restPaused, setRestPaused] = useState(false);
+  const restCompletionReported = useRef(false);
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
   const [savedSession, setSavedSession] = useState<WorkoutSession | null>(null);
+  const [draftRestored, setDraftRestored] = useState(false);
+  const [draftStorageError, setDraftStorageError] = useState("");
+  const [weightPickerSetIndex, setWeightPickerSetIndex] = useState<number | null>(null);
 
   const loadPlans = useCallback(async () => {
     setPlansLoading(true);
@@ -151,6 +249,44 @@ export default function TrainingScreen({
   useEffect(() => {
     void loadPlans();
   }, [loadPlans]);
+
+  useEffect(() => {
+    let active = true;
+    setDraftRestored(false);
+    void loadWorkoutDraft(userId).then((restored) => {
+      if (!active || !restored) return;
+      setDraft(restored);
+      setSavedSession(null);
+      setActiveExerciseIndex(0);
+      setElapsedSeconds(Math.max(0, Math.floor((Date.now() - new Date(restored.startedAt).getTime()) / 1000)));
+      setDraftStorageError("");
+      onWorkoutStateChange(true);
+    }).finally(() => { if (active) setDraftRestored(true); });
+    return () => { active = false; };
+  }, [userId, onWorkoutStateChange]);
+
+  useEffect(() => {
+    if (!draftRestored) return;
+    const timer = setTimeout(() => {
+      const operation = draft ? saveWorkoutDraft(userId, draft) : clearWorkoutDraft(userId);
+      void operation.then(() => setDraftStorageError("")).catch(() => {
+        setDraftStorageError("This workout is still on screen, but the local recovery copy could not be saved.");
+      });
+    }, 200);
+    return () => clearTimeout(timer);
+  }, [draft, draftRestored, userId]);
+
+  useEffect(() => {
+    if (!draft || !draftRestored) return;
+    const subscription = AppState.addEventListener("change", (state) => {
+      if (state !== "active") {
+        void saveWorkoutDraft(userId, draft).catch(() => {
+          setDraftStorageError("This workout is still on screen, but the local recovery copy could not be saved.");
+        });
+      }
+    });
+    return () => subscription.remove();
+  }, [draft, draftRestored, userId]);
 
   const selectedPlan = useMemo(
     () => plans.find((plan) => plan.id === selectedPlanId) ?? null,
@@ -179,21 +315,54 @@ export default function TrainingScreen({
   }, [draft]);
 
   useEffect(() => {
-    if (restRemaining <= 0) return;
-    const timer = setTimeout(() => setRestRemaining((remaining) => Math.max(0, remaining - 1)), 1000);
-    return () => clearTimeout(timer);
-  }, [restRemaining]);
+    if (restEndsAt === null) return;
+    const updateRemaining = () => {
+      const remaining = Math.max(0, Math.ceil((restEndsAt - Date.now()) / 1000));
+      setRestRemaining(remaining);
+      if (remaining === 0) {
+        setRestEndsAt(null);
+        if (!restCompletionReported.current) {
+          restCompletionReported.current = true;
+          void playFeedback("workout", "rest");
+        }
+      }
+    };
+    updateRemaining();
+    const timer = setInterval(updateRemaining, 250);
+    const subscription = AppState.addEventListener("change", (state) => {
+      if (state === "active") updateRemaining();
+    });
+    return () => { clearInterval(timer); subscription.remove(); };
+  }, [restEndsAt]);
 
   const selectedDay = selectedPlan?.days.find((day) => day.id === selectedDayId) ?? null;
   const sortedDays = selectedPlan
     ? [...selectedPlan.days].sort((left, right) => left.weekday - right.weekday)
     : [];
   const activeExercise = draft?.exercises[activeExerciseIndex] ?? null;
+  const previousPerformance = activeExercise
+    ? lastExercisePerformance(recentSessions, activeExercise.planned.exercise.slug)
+    : null;
   const completedSets = draft?.exercises.reduce(
     (total, item) => total + item.sets.filter((set) => set.completed).length,
     0,
   ) ?? 0;
   const plannedSets = draft?.exercises.reduce((total, item) => total + item.sets.length, 0) ?? 0;
+
+  const startRest = (seconds: number) => {
+    const duration = Math.max(0, Math.floor(seconds));
+    restCompletionReported.current = false;
+    setRestRemaining(duration);
+    setRestEndsAt(duration > 0 ? Date.now() + duration * 1000 : null);
+    setRestPaused(false);
+  };
+
+  const dismissRest = () => {
+    restCompletionReported.current = true;
+    setRestRemaining(0);
+    setRestEndsAt(null);
+    setRestPaused(false);
+  };
 
   const installTemplate = async () => {
     setTemplateBusy(true);
@@ -214,12 +383,12 @@ export default function TrainingScreen({
 
   const startWorkout = (plan: SavedPlan, day: PlanDay) => {
     if (!day.exercises.length) return;
-    const nextDraft = createWorkoutDraft(plan, day);
+    const nextDraft = createWorkoutDraft(plan, day, new Date().toISOString(), undefined, recentSessions);
     setDraft(nextDraft);
     setSavedSession(null);
     setActiveExerciseIndex(0);
     setElapsedSeconds(0);
-    setRestRemaining(0);
+    dismissRest();
     setFinishError("");
     onWorkoutStateChange(true);
   };
@@ -241,7 +410,14 @@ export default function TrainingScreen({
       ...current,
       exercises: current.exercises.map((exercise) => exercise.planned.id !== exerciseId || exercise.sets.length >= 30
         ? exercise
-        : { ...exercise, sets: [...exercise.sets, { reps: "", weightKg: "", completed: false }] }),
+        : {
+            ...exercise,
+            sets: [...exercise.sets, {
+              reps: String(exercise.planned.repMin),
+              weightKg: [...exercise.sets].reverse().find((set) => set.weightKg.trim())?.weightKg ?? "",
+              completed: false,
+            }],
+          }),
     } : current);
   };
 
@@ -258,7 +434,7 @@ export default function TrainingScreen({
           onPress: () => {
             setDraft(null);
             setFinishError("");
-            setRestRemaining(0);
+            dismissRest();
             onWorkoutStateChange(false);
           },
         },
@@ -286,8 +462,9 @@ export default function TrainingScreen({
       });
       setSavedSession(result.session);
       onSessionSaved(result.session);
+      void playFeedback("workout", "complete");
       setDraft(null);
-      setRestRemaining(0);
+      dismissRest();
     } catch (cause) {
       // Keep the draft and request key so retrying after a lost response cannot create a duplicate.
       setFinishError(cause instanceof ApiError ? cause.message : "Could not save this workout. Your entries are still here; check your connection and retry.");
@@ -299,6 +476,7 @@ export default function TrainingScreen({
   const returnToToday = () => {
     setSavedSession(null);
     setDraft(null);
+    dismissRest();
     onWorkoutStateChange(false);
     onReturnToToday();
   };
@@ -312,7 +490,7 @@ export default function TrainingScreen({
           <ActivityIndicator color={palette.gold} />
           <Text style={styles.muted}>Loading your saved plans…</Text>
         </View>
-        {view === "today" ? <HydrationCard waterMl={waterMl} waterError={waterError} onAddWater={onAddWater} /> : null}
+        {view === "today" ? <HydrationCard waterMl={waterMl} waterGoalMl={waterGoalMl} waterError={waterError} onAddWater={onAddWater} /> : null}
       </ScrollView>
     );
   }
@@ -327,7 +505,7 @@ export default function TrainingScreen({
           <Text style={styles.muted}>{plansError}</Text>
           <Action label="RETRY" onPress={() => { void loadPlans(); }} />
         </View>
-        {view === "today" ? <HydrationCard waterMl={waterMl} waterError={waterError} onAddWater={onAddWater} /> : null}
+        {view === "today" ? <HydrationCard waterMl={waterMl} waterGoalMl={waterGoalMl} waterError={waterError} onAddWater={onAddWater} /> : null}
       </ScrollView>
     );
   }
@@ -364,6 +542,7 @@ export default function TrainingScreen({
         </TouchableOpacity>
         <Text style={styles.eyebrow}>LIVE WORKOUT · {draft.planName}</Text>
         <Text style={styles.title}>{draft.title}</Text>
+        {draftStorageError ? <Text accessibilityRole="alert" style={styles.errorText}>{draftStorageError}</Text> : <Text style={styles.smallNote}>Your in-progress workout is saved on this device for recovery.</Text>}
 
         <View style={styles.timerCard}>
           <View><Text style={styles.cardEyebrow}>SESSION TIME</Text><Text style={styles.timer}>{formatDuration(elapsedSeconds)}</Text></View>
@@ -395,6 +574,7 @@ export default function TrainingScreen({
           <Text style={styles.dayDetail}>
             Target {activeExercise.planned.targetSets} sets · {activeExercise.planned.repMin}–{activeExercise.planned.repMax} reps · Rest {activeExercise.planned.restSeconds}s
           </Text>
+          {previousPerformance ? <Text style={styles.previousPerformance}>Last completed · {previousPerformance.weightKg} kg{previousPerformance.reps === null ? "" : ` × ${previousPerformance.reps}`} reps · {new Date(previousPerformance.sessionStartedAt).toLocaleDateString()}</Text> : null}
           {activeExercise.planned.notes ? <Text style={styles.exerciseNotes}>{activeExercise.planned.notes}</Text> : null}
           <View style={styles.setHeader}>
             <Text style={styles.setHead}>SET</Text><Text style={styles.setHead}>REPS</Text><Text style={styles.setHead}>KG</Text><Text style={styles.setHead}>DONE</Text>
@@ -413,17 +593,20 @@ export default function TrainingScreen({
                 placeholderTextColor={palette.muted}
                 maxLength={3}
               />
-              <TextInput
-                accessibilityLabel={`${activeExercise.planned.exercise.name}, set ${index + 1}, weight in kilograms`}
-                editable={!finishBusy}
-                value={set.weightKg}
-                onChangeText={(value) => updateSet(activeExercise.planned.id, index, { weightKg: value })}
-                keyboardType="decimal-pad"
-                style={styles.setInput}
-                placeholder="—"
-                placeholderTextColor={palette.muted}
-                maxLength={7}
-              />
+              <View style={styles.weightInputCell}>
+                <TextInput
+                  accessibilityLabel={`${activeExercise.planned.exercise.name}, set ${index + 1}, weight in kilograms`}
+                  editable={!finishBusy}
+                  value={set.weightKg}
+                  onChangeText={(value) => updateSet(activeExercise.planned.id, index, { weightKg: value })}
+                  keyboardType="decimal-pad"
+                  style={styles.weightInput}
+                  placeholder="—"
+                  placeholderTextColor={palette.muted}
+                  maxLength={7}
+                />
+                <TouchableOpacity disabled={finishBusy} accessibilityRole="button" accessibilityLabel={`Open weight wheel for ${activeExercise.planned.exercise.name}, set ${index + 1}`} onPress={() => setWeightPickerSetIndex(index)} style={styles.weightWheelOpen}><Text style={styles.weightWheelOpenText}>⌄</Text></TouchableOpacity>
+              </View>
               <TouchableOpacity
                 disabled={finishBusy}
                 accessibilityRole="checkbox"
@@ -431,7 +614,11 @@ export default function TrainingScreen({
                 accessibilityState={{ checked: set.completed }}
                 onPress={() => {
                   updateSet(activeExercise.planned.id, index, { completed: !set.completed });
-                  setRestRemaining(set.completed ? 0 : activeExercise.planned.restSeconds);
+                  if (set.completed) dismissRest();
+                  else {
+                    void playFeedback("workout", "success");
+                    startRest(activeExercise.planned.restSeconds);
+                  }
                 }}
                 style={[styles.check, set.completed && styles.checkDone]}
               >
@@ -452,8 +639,25 @@ export default function TrainingScreen({
 
         {restRemaining > 0 ? (
           <View style={styles.restCard}>
-            <View><Text style={styles.cardEyebrow}>REST TIMER</Text><Text style={styles.timer}>{formatDuration(restRemaining)}</Text></View>
-            <TouchableOpacity accessibilityRole="button" onPress={() => setRestRemaining(0)}><Text style={styles.sectionRight}>SKIP REST</Text></TouchableOpacity>
+            <View><Text style={styles.cardEyebrow}>REST TIMER {restPaused ? "· PAUSED" : "· RUNNING"}</Text><Text style={styles.timer}>{formatDuration(restRemaining)}</Text></View>
+            <View style={styles.restControls}>
+              <TouchableOpacity accessibilityRole="button" accessibilityLabel={restPaused ? "Resume rest timer" : "Pause rest timer"} onPress={() => {
+                if (restPaused) {
+                  setRestEndsAt(Date.now() + restRemaining * 1000);
+                  setRestPaused(false);
+                } else {
+                  setRestRemaining(restEndsAt ? Math.max(0, Math.ceil((restEndsAt - Date.now()) / 1000)) : restRemaining);
+                  setRestEndsAt(null);
+                  setRestPaused(true);
+                }
+              }}><Text style={styles.sectionRight}>{restPaused ? "RESUME" : "PAUSE"}</Text></TouchableOpacity>
+              <TouchableOpacity accessibilityRole="button" accessibilityLabel="Extend rest by thirty seconds" onPress={() => {
+                setRestRemaining((remaining) => remaining + 30);
+                setRestEndsAt(restPaused ? null : (restEndsAt ?? Date.now()) + 30_000);
+              }}><Text style={styles.sectionRight}>+30 SEC</Text></TouchableOpacity>
+              <TouchableOpacity accessibilityRole="button" accessibilityLabel="Reset rest timer" onPress={() => startRest(activeExercise.planned.restSeconds)}><Text style={styles.sectionRight}>RESET</Text></TouchableOpacity>
+              <TouchableOpacity accessibilityRole="button" accessibilityLabel="Dismiss rest timer" onPress={dismissRest}><Text style={styles.sectionRight}>DISMISS</Text></TouchableOpacity>
+            </View>
           </View>
         ) : null}
 
@@ -464,6 +668,11 @@ export default function TrainingScreen({
         {finishError ? <Text accessibilityRole="alert" style={styles.errorText}>{finishError}</Text> : null}
         <Action label={finishBusy ? "SAVING WORKOUT…" : "FINISH & SAVE WORKOUT"} disabled={finishBusy} onPress={() => { void finishWorkout(); }} />
         <Text style={styles.smallNote}>Your workout stays on this screen if saving fails. Retry to submit the same session safely.</Text>
+        {weightPickerSetIndex !== null ? <WeightWheelSheet
+          initialWeightKg={Number(activeExercise.sets[weightPickerSetIndex]?.weightKg) || 0}
+          onClose={() => setWeightPickerSetIndex(null)}
+          onSelect={(weightKg) => updateSet(activeExercise.planned.id, weightPickerSetIndex, { weightKg: formatWheelWeight(weightKg) })}
+        /> : null}
       </ScrollView>
     );
   }
@@ -480,7 +689,7 @@ export default function TrainingScreen({
           <Action label={templateBusy ? "ADDING PLAN…" : "ADD READY-MADE PLAN"} secondary disabled={templateBusy} onPress={() => { void installTemplate(); }} />
           {planNotice ? <Text style={styles.smallNote}>{planNotice}</Text> : null}
         </View>
-        {view === "today" ? <HydrationCard waterMl={waterMl} waterError={waterError} onAddWater={onAddWater} /> : null}
+        {view === "today" ? <HydrationCard waterMl={waterMl} waterGoalMl={waterGoalMl} waterError={waterError} onAddWater={onAddWater} /> : null}
       </ScrollView>
     );
   }
@@ -583,7 +792,7 @@ export default function TrainingScreen({
       {planNotice ? <Text style={styles.smallNote}>{planNotice}</Text> : null}
       <Action label="CREATE CUSTOM PLAN" secondary onPress={onCreatePlan} />
       <Action label={templateBusy ? "ADDING PLAN…" : "ADD READY-MADE PLAN"} secondary disabled={templateBusy} onPress={() => { void installTemplate(); }} />
-      {view === "today" ? <HydrationCard waterMl={waterMl} waterError={waterError} onAddWater={onAddWater} /> : null}
+      {view === "today" ? <HydrationCard waterMl={waterMl} waterGoalMl={waterGoalMl} waterError={waterError} onAddWater={onAddWater} /> : null}
       {view === "today" ? <Text style={styles.footerNote}>TRAIN WITH INTENTION · RECOVER WITH PURPOSE</Text> : null}
     </ScrollView>
   );
@@ -612,6 +821,8 @@ const styles = StyleSheet.create({
   waterCard: { backgroundColor: palette.panel, padding: 15, borderRadius: 14, borderWidth: 1, borderColor: palette.line, flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 12 },
   waterInfo: { flex: 1 },
   waterTitle: { color: palette.ivory, fontSize: 19, fontWeight: "700", marginTop: 7 },
+  waterTrack: { height: 6, backgroundColor: palette.panel2, borderRadius: 3, overflow: "hidden", marginTop: 8 },
+  waterFill: { height: 6, backgroundColor: palette.gold, borderRadius: 3 },
   footerNote: { color: "#62666C", fontSize: 8, letterSpacing: 1.5, textAlign: "center", marginVertical: 7 },
   cardTitle: { color: palette.ivory, fontSize: 15, fontWeight: "700" },
   heroCard: { backgroundColor: palette.panel, borderRadius: 16, padding: 16, borderWidth: 1, borderColor: "#34302A", gap: 11 },
@@ -661,12 +872,34 @@ const styles = StyleSheet.create({
   setRowCompleted: { backgroundColor: "#9EB49A0D" },
   setCell: { flex: 0.55, color: palette.ivory, fontSize: 11, textAlign: "center" },
   setInput: { flex: 1, minHeight: 40, color: palette.ivory, fontSize: 12, borderWidth: 1, borderColor: palette.line, borderRadius: 6, paddingVertical: 5, paddingHorizontal: 4, textAlign: "center" },
+  weightInputCell: { flex: 1.35, flexDirection: "row", alignItems: "center", minWidth: 0 },
+  weightInput: { flex: 1, minWidth: 0, minHeight: 40, color: palette.ivory, fontSize: 12, borderWidth: 1, borderColor: palette.line, borderRadius: 6, paddingVertical: 5, paddingHorizontal: 2, textAlign: "center" },
+  weightWheelOpen: { width: 30, height: 40, borderRadius: 7, backgroundColor: palette.panel2, alignItems: "center", justifyContent: "center", marginLeft: 3 },
+  weightWheelOpenText: { color: palette.gold, fontSize: 17, fontWeight: "700" },
   check: { width: 38, height: 38, borderRadius: 8, borderWidth: 1, borderColor: palette.gold, alignItems: "center", justifyContent: "center" },
   checkDone: { backgroundColor: palette.gold },
   checkText: { color: palette.bg, fontSize: 16, fontWeight: "900" },
   addSetButton: { minHeight: 44, alignItems: "center", justifyContent: "center", marginTop: 6 },
   addSetText: { color: palette.gold, fontSize: 9, fontWeight: "800", letterSpacing: 1 },
   restCard: { backgroundColor: palette.panel2, borderColor: palette.gold, borderWidth: 1, borderRadius: 12, padding: 13, flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
+  restControls: { flexDirection: "row", flexWrap: "wrap", justifyContent: "flex-end", gap: 12, maxWidth: "62%" },
+  previousPerformance: { color: palette.gold, fontSize: 10, lineHeight: 15, marginTop: 5 },
+  weightBackdrop: { flex: 1, justifyContent: "flex-end", backgroundColor: "#000B" },
+  weightSheetKeyboard: { width: "100%" },
+  weightSheet: { backgroundColor: palette.panel, borderTopLeftRadius: 20, borderTopRightRadius: 20, borderWidth: 1, borderColor: palette.line, paddingHorizontal: 20, paddingTop: 20, paddingBottom: 28, gap: 12 },
+  weightSheetHeading: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
+  weightSheetTitle: { color: palette.ivory, fontSize: 20, fontWeight: "700", marginTop: 5 },
+  weightClose: { width: 44, height: 44, borderRadius: 22, backgroundColor: palette.panel2, alignItems: "center", justifyContent: "center" },
+  weightCloseText: { color: palette.ivory, fontSize: 26, lineHeight: 28 },
+  weightSelected: { color: palette.ivory, fontSize: 30, fontWeight: "800", textAlign: "center", fontVariant: ["tabular-nums"] },
+  weightWheelFrame: { height: 220, position: "relative", overflow: "hidden", borderRadius: 12, backgroundColor: palette.bg },
+  weightWheelContent: { paddingVertical: 88 },
+  weightWheelItem: { height: 44, alignItems: "center", justifyContent: "center" },
+  weightWheelValue: { color: palette.muted, fontSize: 18, fontWeight: "600", opacity: 0.65, fontVariant: ["tabular-nums"] },
+  weightWheelValueSelected: { color: palette.gold, fontSize: 24, fontWeight: "800", opacity: 1 },
+  weightWheelValueFaded: { opacity: 0.25 },
+  weightWheelSelection: { position: "absolute", left: 18, right: 18, top: 88, height: 44, borderTopWidth: 1, borderBottomWidth: 1, borderColor: palette.gold, borderRadius: 6 },
+  weightSheetActions: { flexDirection: "row", gap: 10 },
   exerciseControls: { flexDirection: "row", gap: 8 },
   backButton: { minHeight: 42, justifyContent: "center", alignSelf: "flex-start", paddingRight: 12 },
   summaryGrid: { flexDirection: "row", flexWrap: "wrap", gap: 8, marginVertical: 4 },
