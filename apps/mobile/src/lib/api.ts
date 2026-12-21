@@ -1,7 +1,7 @@
 import * as SecureStore from "expo-secure-store";
-import { ApiError, fetchJson, fetchWithTimeout } from "./http.js";
+import { ApiError, fetchJson, fetchWithTimeout } from "./http";
 
-export { ApiError } from "./http.js";
+export { ApiError } from "./http";
 
 const API_BASE_URL = (process.env.EXPO_PUBLIC_API_URL ?? "").replace(/\/$/, "");
 
