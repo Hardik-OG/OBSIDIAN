@@ -38,7 +38,7 @@ export async function playFeedback(category: "workout" | "hydration", event: "su
   if (shouldPlayFeedback(preferences, category)) {
     try {
       if (!player) {
-        player = Audio.createAudioPlayer(require("../../assets/sounds/obsidian-water-drop.wav"), { keepAudioSessionActive: false });
+        player = Audio.createAudioPlayer(require("../../assets/sounds/obsidian_water_drop.wav"), { keepAudioSessionActive: false });
         player.volume = event === "rest" ? 0.22 : 0.3;
       }
       if (!player.playing) {
