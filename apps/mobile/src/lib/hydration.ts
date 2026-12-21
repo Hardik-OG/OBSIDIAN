@@ -16,6 +16,14 @@ export const DEFAULT_HYDRATION_PREFERENCES: HydrationPreferences = {
   stopRemindersAtGoal: true,
 };
 
+export function currentTimeZone(): string {
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+  } catch {
+    return "UTC";
+  }
+}
+
 export function parseHydrationPreferences(value: unknown): HydrationPreferences {
   if (!value || typeof value !== "object" || Array.isArray(value)) return { ...DEFAULT_HYDRATION_PREFERENCES };
   const candidate = value as Partial<HydrationPreferences>;

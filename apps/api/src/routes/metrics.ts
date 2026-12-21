@@ -2,6 +2,7 @@ import { Router } from "express";
 import { z } from "zod";
 import { prisma } from "../lib/prisma.js";
 import { requireAuth } from "../middleware/require-auth.js";
+import { localDateKey, localDayWindow, resolveTimeZone } from "../lib/local-day.js";
 
 export const metricsRouter = Router();
 
@@ -41,13 +42,51 @@ metricsRouter.post("/body-weight", requireAuth, async (req, res) => {
 });
 
 metricsRouter.get("/hydration/today", requireAuth, async (req, res) => {
-  const now = new Date();
-  const start = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const timeZone = resolveTimeZone(req.query.timeZone);
+  if (!timeZone) {
+    res.status(400).json({ error: "Invalid time zone" });
+    return;
+  }
+  const window = localDayWindow(new Date(), 1, timeZone);
   const logs = await prisma.waterLog.findMany({
-    where: { userId: req.userId!, loggedAt: { gte: start, lte: now } },
+    where: { userId: req.userId!, loggedAt: { gte: window.start, lt: window.end } },
     orderBy: { loggedAt: "asc" },
   });
-  res.json({ totalMl: logs.reduce((sum, log) => sum + log.amountMl, 0), data: logs });
+  res.json({ totalMl: logs.reduce((sum, log) => sum + log.amountMl, 0), data: logs, date: window.dayKeys[0] });
+});
+
+metricsRouter.get("/hydration/history", requireAuth, async (req, res) => {
+  const parsedDays = z.enum(["7", "30", "90"]).safeParse(req.query.days ?? "7");
+  const timeZone = resolveTimeZone(req.query.timeZone);
+  if (!parsedDays.success) {
+    res.status(400).json({ error: "Invalid hydration history range", allowed: ["7", "30", "90"] });
+    return;
+  }
+  if (!timeZone) {
+    res.status(400).json({ error: "Invalid time zone" });
+    return;
+  }
+  const days = Number(parsedDays.data);
+  const window = localDayWindow(new Date(), days, timeZone);
+  const logs = await prisma.waterLog.findMany({
+    where: { userId: req.userId!, loggedAt: { gte: window.start, lt: window.end } },
+    orderBy: { loggedAt: "asc" },
+    select: { amountMl: true, loggedAt: true },
+  });
+  const totals = new Map(window.dayKeys.map((date) => [date, { totalMl: 0, entries: 0 }]));
+  for (const log of logs) {
+    const date = localDateKey(log.loggedAt, timeZone);
+    const current = totals.get(date);
+    if (current) {
+      current.totalMl += log.amountMl;
+      current.entries += 1;
+    }
+  }
+  res.json({
+    range: days,
+    timeZone,
+    data: window.dayKeys.map((date) => ({ date, ...(totals.get(date) ?? { totalMl: 0, entries: 0 }) })),
+  });
 });
 
 metricsRouter.post("/hydration", requireAuth, async (req, res) => {

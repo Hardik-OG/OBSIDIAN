@@ -11,7 +11,7 @@ import StravaScreen from "./src/screens/StravaScreen";
 import TrainingScreen from "./src/screens/TrainingScreen";
 import { ApiError, type AuthUser, apiRequest, restoreSession, signOut } from "./src/lib/api";
 import type { WorkoutSession } from "./src/lib/workout-plan";
-import { DEFAULT_HYDRATION_PREFERENCES, hydrationProgress, type HydrationPreferences } from "./src/lib/hydration";
+import { currentTimeZone, DEFAULT_HYDRATION_PREFERENCES, hydrationProgress, type HydrationPreferences } from "./src/lib/hydration";
 import { DEFAULT_FEEDBACK_PREFERENCES, type FeedbackPreferences } from "./src/lib/feedback-settings";
 import { loadFeedbackPreferences, playFeedback, releaseFeedbackPlayer, saveFeedbackPreferences, testHaptics, testSound } from "./src/lib/feedback";
 import {
@@ -29,6 +29,7 @@ import {
 import { SafeAreaView } from "react-native-safe-area-context";
 
 type Tab = "Today" | "Plan" | "Run" | "Progress" | "Profile";
+type HydrationHistory = { range: number; data: Array<{ date: string; totalMl: number; entries: number }> };
 const palette = {
   bg: "#090A0B", panel: "#17191C", panel2: "#202328", line: "#30343A",
   gold: "#BFA477", ivory: "#F2F0EA", muted: "#96999F", green: "#9EB49A",
@@ -48,6 +49,11 @@ export default function App() {
   const [tab, setTab] = useState<Tab>("Today");
   const [workoutOpen, setWorkoutOpen] = useState(false);
   const [water, setWater] = useState(0);
+  const [hydrationHistory, setHydrationHistory] = useState<HydrationHistory | null>(null);
+  const [hydrationHistoryRange, setHydrationHistoryRange] = useState<7 | 30 | 90>(7);
+  const [hydrationHistoryError, setHydrationHistoryError] = useState("");
+  const [hydrationHistoryLoading, setHydrationHistoryLoading] = useState(false);
+  const [hydrationHistoryRetry, setHydrationHistoryRetry] = useState(0);
   const [hydrationPreferences, setHydrationPreferences] = useState<HydrationPreferences>({ ...DEFAULT_HYDRATION_PREFERENCES });
   const [hydrationSettingsReady, setHydrationSettingsReady] = useState(false);
   const [hydrationSettingsBusy, setHydrationSettingsBusy] = useState(false);
@@ -159,6 +165,22 @@ export default function App() {
   }, [user?.id]);
 
   useEffect(() => {
+    if (!user) {
+      setHydrationHistory(null);
+      setHydrationHistoryError("");
+      return;
+    }
+    let active = true;
+    setHydrationHistoryLoading(true);
+    setHydrationHistoryError("");
+    apiRequest<HydrationHistory>(`/api/v1/metrics/hydration/history?days=${hydrationHistoryRange}&timeZone=${encodeURIComponent(currentTimeZone())}`)
+      .then((result) => { if (active) setHydrationHistory(result); })
+      .catch(() => { if (active) setHydrationHistoryError("Hydration history could not be loaded. Check the API connection."); })
+      .finally(() => { if (active) setHydrationHistoryLoading(false); });
+    return () => { active = false; };
+  }, [user?.id, hydrationHistoryRange, water, hydrationHistoryRetry]);
+
+  useEffect(() => {
     if (!user || !hydrationSettingsReady) return;
     void syncHydrationReminders(hydrationPreferences, water, feedbackPreferences.notificationSoundEnabled).then((ok) => {
       if (!ok && hydrationPreferences.remindersEnabled) {
@@ -170,7 +192,7 @@ export default function App() {
   useEffect(() => {
     if (!user) return;
     let active = true;
-    apiRequest<{ totalMl: number }>("/api/v1/metrics/hydration/today")
+    apiRequest<{ totalMl: number }>(`/api/v1/metrics/hydration/today?timeZone=${encodeURIComponent(currentTimeZone())}`)
       .then((result) => { if (active) setWater(result.totalMl); })
       .catch(() => undefined);
     apiRequest<{ sessionsLast7Days: number; latestWeightKg: number | null }>("/api/v1/metrics/summary")
@@ -299,9 +321,11 @@ export default function App() {
       })
       .catch(() => undefined);
   };
+  const maxDailyHydration = Math.max(1, ...(hydrationHistory?.data.map((day) => day.totalMl) ?? [1]));
   const renderProgress = () => <ScrollView contentContainerStyle={styles.content}>
     <Text style={styles.eyebrow}>YOUR TRAINING DATA</Text><Text style={styles.h1}>Progress</Text><Text style={styles.muted}>Build consistency before chasing numbers.</Text>
     <View style={styles.statsGrid}><View style={styles.statCard}><Text style={styles.statValue}>{weeklySessions}</Text><Text style={styles.statLabel}>SESSIONS LAST 7 DAYS</Text></View><View style={styles.statCard}><Text style={styles.statValue}>{latestWeight === null ? "—" : latestWeight.toFixed(1)}</Text><Text style={styles.statLabel}>BODY WEIGHT · KG</Text></View><View style={styles.statCard}><Text style={styles.statValue}>{recentSessions.length}</Text><Text style={styles.statLabel}>RECENT SESSIONS</Text></View><View style={styles.statCard}><Text style={styles.statValue}>{recentSessions.reduce((total, session) => total + session.exercises.reduce((exerciseTotal, exercise) => exerciseTotal + exercise.sets.filter((set) => set.completed).length, 0), 0)}</Text><Text style={styles.statLabel}>COMPLETED SETS · RECENT</Text></View></View>
+    <View style={styles.card}><Text style={styles.cardEyebrow}>HYDRATION HISTORY</Text><View style={styles.hydrationHistoryHeader}><Text style={styles.dayTitle}>Daily intake</Text><View style={styles.preferenceActions}>{([7, 30, 90] as const).map((days) => <TouchableOpacity key={days} accessibilityRole="button" accessibilityState={{ selected: hydrationHistoryRange === days }} onPress={() => setHydrationHistoryRange(days)} style={[styles.preferenceButton, hydrationHistoryRange === days && styles.preferenceButtonActive]}><Text style={[styles.preferenceText, hydrationHistoryRange === days && styles.preferenceTextActive]}>{days}D</Text></TouchableOpacity>)}</View></View>{hydrationHistoryLoading ? <Text style={styles.dayDetail}>Loading saved hydration…</Text> : hydrationHistoryError ? <><Text accessibilityRole="alert" style={styles.errorText}>{hydrationHistoryError}</Text><Action label="RETRY HISTORY" secondary onPress={() => setHydrationHistoryRetry((value) => value + 1)} /></> : hydrationHistory?.data.length ? <ScrollView horizontal showsHorizontalScrollIndicator={false}><View style={styles.hydrationHistoryChart} accessibilityLabel={`Daily water intake for the last ${hydrationHistoryRange} days`}>{hydrationHistory.data.map((day) => { const height = day.totalMl > 0 ? Math.max(4, day.totalMl / maxDailyHydration * 100) : 0; return <View key={day.date} style={styles.hydrationHistoryColumn} accessibilityLabel={`${day.date}: ${day.totalMl} millilitres`}><View style={styles.hydrationHistoryTrack}><View style={[styles.hydrationHistoryFill, { height: `${height}%` }]} /></View><Text style={styles.hydrationHistoryLabel}>{day.date.slice(-2)}</Text></View>; })}</View></ScrollView> : <Text style={styles.dayDetail}>Your daily intake history will appear after you log water.</Text>}</View>
     <View style={styles.card}><Text style={styles.cardEyebrow}>BODY WEIGHT</Text><Text style={styles.dayTitle}>Track your trend</Text><TextInput value={weightInput} onChangeText={setWeightInput} keyboardType="decimal-pad" placeholder="Weight in kg" placeholderTextColor={palette.muted} style={styles.setInput} /><Action label="SAVE WEIGHT" secondary onPress={() => { void saveBodyWeight(); }} />{weightStatus ? <Text style={styles.smallNote}>{weightStatus}</Text> : null}</View>
     <View style={styles.card}>
       <Text style={styles.cardEyebrow}>SESSION HISTORY</Text><Text style={styles.dayTitle}>Recent workouts</Text>
@@ -462,6 +486,12 @@ const styles = StyleSheet.create({
   savedPlanDay: { borderTopWidth: 1, borderTopColor: palette.line, paddingTop: 9, gap: 4 },
   savedPlanDayTitle: { color: palette.gold, fontSize: 10, fontWeight: "700", letterSpacing: 0.6 },
   waterTitle: { color: palette.ivory, fontSize: 19, fontWeight: "700", marginTop: 7 },
+  hydrationHistoryHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8, flexWrap: "wrap" },
+  hydrationHistoryChart: { flexDirection: "row", alignItems: "flex-end", gap: 7, height: 126, paddingTop: 10, paddingBottom: 4 },
+  hydrationHistoryColumn: { width: 24, height: "100%", alignItems: "center", justifyContent: "flex-end", gap: 5 },
+  hydrationHistoryTrack: { width: 13, flex: 1, backgroundColor: palette.panel2, borderRadius: 4, overflow: "hidden", justifyContent: "flex-end" },
+  hydrationHistoryFill: { width: "100%", minHeight: 0, backgroundColor: palette.gold, borderRadius: 4 },
+  hydrationHistoryLabel: { color: palette.muted, fontSize: 8 },
   footerNote: { color: "#62666C", fontSize: 8, letterSpacing: 1.5, textAlign: "center", marginVertical: 7 },
   nav: { height: 68, paddingBottom: 5, paddingHorizontal: 7, backgroundColor: "#101113", borderTopColor: palette.line, borderTopWidth: 1, flexDirection: "row", justifyContent: "space-around", alignItems: "center" },
   navItem: { flex: 1, alignItems: "center", gap: 4 },

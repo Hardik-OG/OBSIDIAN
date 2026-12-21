@@ -265,6 +265,14 @@ async function main() {
     method: "POST", token: accessToken, body: { amountMl: 250 },
   });
   if (hydration.data.entry.amountMl !== 250) throw new Error("Hydration entry did not persist.");
+  const hydrationToday = await request("/api/v1/metrics/hydration/today?timeZone=UTC", { token: accessToken });
+  if (hydrationToday.data.totalMl !== 250 || !hydrationToday.data.date) throw new Error("Time-zone-aware daily hydration did not include today's saved entry.");
+  const hydrationHistory = await request("/api/v1/metrics/hydration/history?days=7&timeZone=UTC", { token: accessToken });
+  if (hydrationHistory.data.data.length !== 7 || hydrationHistory.data.data.at(-1)?.totalMl !== 250) {
+    throw new Error("Hydration history did not return seven local days with the saved intake.");
+  }
+  await expectStatus("/api/v1/metrics/hydration/history?days=365&timeZone=UTC", 400, { token: accessToken });
+  await expectStatus("/api/v1/metrics/hydration/today?timeZone=Not%2FA_Real_Zone", 400, { token: accessToken });
 
   const summary = await request("/api/v1/metrics/summary", { token: accessToken });
   if (summary.data.sessionsLast7Days !== 2 || summary.data.latestWeightKg !== 80.2) {
@@ -281,6 +289,10 @@ async function main() {
   const otherAnalytics = await request("/api/v1/metrics/analytics?range=all", { token: otherAccount.data.accessToken });
   if (otherAnalytics.data.totalSessions !== 0) {
     throw new Error("Cross-account analytics isolation failed: another account saw a workout session.");
+  }
+  const otherHydrationHistory = await request("/api/v1/metrics/hydration/history?days=7&timeZone=UTC", { token: otherAccount.data.accessToken });
+  if (otherHydrationHistory.data.data.some((item) => item.totalMl !== 0 || item.entries !== 0)) {
+    throw new Error("Cross-account hydration isolation failed: another account saw hydration records.");
   }
 
   await request("/api/v1/auth/logout", { method: "POST", body: { refreshToken } });

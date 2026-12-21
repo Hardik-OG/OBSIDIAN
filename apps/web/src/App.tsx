@@ -27,6 +27,7 @@ type Session = { id: string; title: string; startedAt: string; finishedAt?: stri
 type Summary = { sessionsLast7Days: number; latestWeightKg: number | null; waterMlLast7Days: number };
 type WeightEntry = { id: string; weightKg: number; measuredAt: string };
 type WaterData = { totalMl: number; data: { id: string; amountMl: number; loggedAt: string }[] };
+type HydrationHistory = { range: number; data: { date: string; totalMl: number; entries: number }[] };
 function dateLabel(value: string) {
   return new Date(value).toLocaleDateString(undefined, { month: "short", day: "numeric" });
 }
@@ -98,6 +99,11 @@ export default function App() {
   const [summary, setSummary] = useState<Summary | null>(null);
   const [weights, setWeights] = useState<WeightEntry[]>([]);
   const [water, setWater] = useState<WaterData>({ totalMl: 0, data: [] });
+  const [hydrationHistory, setHydrationHistory] = useState<HydrationHistory | null>(null);
+  const [hydrationHistoryRange, setHydrationHistoryRange] = useState<7 | 30 | 90>(7);
+  const [hydrationHistoryLoading, setHydrationHistoryLoading] = useState(false);
+  const [hydrationHistoryError, setHydrationHistoryError] = useState("");
+  const [hydrationHistoryRetry, setHydrationHistoryRetry] = useState(0);
   const [hydrationGoalMl, setHydrationGoalMl] = useState(2_500);
   const [stravaCallbackStatus, setStravaCallbackStatus] = useState<string | null>(null);
   const [weightInput, setWeightInput] = useState("");
@@ -116,7 +122,7 @@ export default function App() {
       request<Analytics>(`/api/v1/metrics/analytics?range=${analyticsRange}`),
       request<Summary>("/api/v1/metrics/summary"),
       request<{ data: WeightEntry[] }>("/api/v1/metrics/body-weight"),
-      request<WaterData>("/api/v1/metrics/hydration/today"),
+      request<WaterData>(`/api/v1/metrics/hydration/today?timeZone=${encodeURIComponent(Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC")}`),
     ]);
     if (results[0].status === "fulfilled") setPlans(results[0].value.data);
     if (results[1].status === "fulfilled") setSessions(results[1].value.data);
@@ -167,6 +173,23 @@ export default function App() {
   useEffect(() => { if (user) void loadDashboard(); }, [user, loadDashboard]);
 
   useEffect(() => {
+    if (!user) {
+      setHydrationHistory(null);
+      setHydrationHistoryError("");
+      return;
+    }
+    let active = true;
+    const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+    setHydrationHistoryLoading(true);
+    setHydrationHistoryError("");
+    request<HydrationHistory>(`/api/v1/metrics/hydration/history?days=${hydrationHistoryRange}&timeZone=${encodeURIComponent(timeZone)}`)
+      .then((result) => { if (active) setHydrationHistory(result); })
+      .catch(() => { if (active) setHydrationHistoryError("Hydration history could not be loaded. Retry when the API is available."); })
+      .finally(() => { if (active) setHydrationHistoryLoading(false); });
+    return () => { active = false; };
+  }, [user?.id, hydrationHistoryRange, water.totalMl, hydrationHistoryRetry]);
+
+  useEffect(() => {
     setSelectedPlanId((current) => selectPlanId(plans.map((plan) => plan.id), current));
   }, [plans]);
 
@@ -184,6 +207,7 @@ export default function App() {
   const currentPlan = plans.find((plan) => plan.id === selectedPlanId) ?? plans[0] ?? null;
   const latestWeight = weights[0]?.weightKg ?? summary?.latestWeightKg ?? null;
   const maxVolume = useMemo(() => Math.max(1, ...(analytics?.weeks.map((week) => week.totalVolumeKg) || [1])), [analytics]);
+  const maxHydration = Math.max(1, ...(hydrationHistory?.data.map((day) => day.totalMl) ?? [1]));
 
   async function handleAuth(event: FormEvent) {
     event.preventDefault();
@@ -344,7 +368,8 @@ export default function App() {
   async function addWater(amountMl: number) {
     try {
       await request("/api/v1/metrics/hydration", { method: "POST", body: JSON.stringify({ amountMl }) });
-      const result = await request<WaterData>("/api/v1/metrics/hydration/today");
+      const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+      const result = await request<WaterData>(`/api/v1/metrics/hydration/today?timeZone=${encodeURIComponent(timeZone)}`);
       setWater(result); setNotice(amountMl + " ml added to today's hydration.");
     } catch (cause) { setError(cause instanceof Error ? cause.message : "Unable to log water."); }
   }
@@ -525,7 +550,20 @@ export default function App() {
           </div>}
 
           {tab === "Body & hydration" && <div className="body-grid"><section className="panel"><p className="eyebrow">BODY WEIGHT</p><h3>Your recorded weigh-ins.</h3><form className="inline-form" onSubmit={addWeight}><label>Weight (kg)<input type="number" min="20" max="400" step="0.1" value={weightInput} onChange={(e) => setWeightInput(e.target.value)} placeholder="e.g. 80.0" required /></label><button className="primary">Save entry ↗</button></form><div className="record-list">{weights.slice(0,12).map((entry) => <div className="record-row" key={entry.id}><span>{dateLabel(entry.measuredAt)}</span><strong>{entry.weightKg} kg</strong></div>)}</div>{!weights.length && <p className="muted empty-inline">Your body-weight history will appear here.</p>}</section>
-            <section className="panel hydration-panel"><p className="eyebrow">HYDRATION</p><h3>Water intake today.</h3><div className="water-total"><strong>{(water.totalMl / 1000).toFixed(2)}</strong><span>of {(hydrationGoalMl / 1000).toFixed(2)} litres</span></div><div className="water-meter"><span style={{ width: Math.min(100, water.totalMl / hydrationGoalMl * 100) + "%" }} /></div><p className="muted">{Math.max(0, hydrationGoalMl - water.totalMl).toLocaleString()} ml remaining · {Math.min(100, Math.round(water.totalMl / hydrationGoalMl * 100))}% of goal</p><div className="water-actions"><button className="outline" disabled={hydrationGoalMl <= 500} onClick={() => adjustHydrationGoal(-250)} aria-label="Lower daily hydration goal">Goal −250 ml</button><button className="outline" disabled={hydrationGoalMl >= 7_000} onClick={() => adjustHydrationGoal(250)} aria-label="Raise daily hydration goal">Goal +250 ml</button></div><div className="water-actions"><button className="outline" onClick={() => void addWater(250)}>+ 250 ml</button><button className="outline" onClick={() => void addWater(500)}>+ 500 ml</button><button className="outline" onClick={() => void addWater(750)}>+ 750 ml</button></div><p className="muted">Water entries sync to your account. This browser stores the goal locally; it does not sync across devices yet.</p><div className="record-list">{water.data.slice(-6).reverse().map((entry) => <div className="record-row" key={entry.id}><span>{new Date(entry.loggedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</span><strong>{entry.amountMl} ml</strong></div>)}</div></section></div>}
+            <section className="panel hydration-panel">
+              <p className="eyebrow">HYDRATION</p><h3>Water intake today.</h3>
+              <div className="water-total"><strong>{(water.totalMl / 1000).toFixed(2)}</strong><span>of {(hydrationGoalMl / 1000).toFixed(2)} litres</span></div>
+              <div className="water-meter"><span style={{ width: Math.min(100, water.totalMl / hydrationGoalMl * 100) + "%" }} /></div>
+              <p className="muted">{Math.max(0, hydrationGoalMl - water.totalMl).toLocaleString()} ml remaining · {Math.min(100, Math.round(water.totalMl / hydrationGoalMl * 100))}% of goal</p>
+              <div className="water-actions"><button className="outline" disabled={hydrationGoalMl <= 500} onClick={() => adjustHydrationGoal(-250)} aria-label="Lower daily hydration goal">Goal −250 ml</button><button className="outline" disabled={hydrationGoalMl >= 7_000} onClick={() => adjustHydrationGoal(250)} aria-label="Raise daily hydration goal">Goal +250 ml</button></div>
+              <div className="water-actions"><button className="outline" onClick={() => void addWater(250)}>+ 250 ml</button><button className="outline" onClick={() => void addWater(500)}>+ 500 ml</button><button className="outline" onClick={() => void addWater(750)}>+ 750 ml</button></div>
+              <p className="muted">Water entries sync to your account. This browser stores the goal locally; it does not sync across devices yet.</p>
+              <div className="record-list">{water.data.slice(-6).reverse().map((entry) => <div className="record-row" key={entry.id}><span>{new Date(entry.loggedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</span><strong>{entry.amountMl} ml</strong></div>)}</div>
+              <div className="hydration-history">
+                <div className="hydration-history-heading"><div><p className="eyebrow">DAILY HISTORY</p><h3>Intake trend</h3></div><div className="hydration-history-ranges" aria-label="Hydration history range">{([7, 30, 90] as const).map((days) => <button key={days} type="button" className={`range-button${hydrationHistoryRange === days ? " active" : ""}`} aria-pressed={hydrationHistoryRange === days} onClick={() => setHydrationHistoryRange(days)}>{days}D</button>)}</div></div>
+                {hydrationHistoryLoading ? <p className="muted" role="status">Loading saved hydration history…</p> : hydrationHistoryError ? <div className="hydration-history-error"><p className="error" role="alert">{hydrationHistoryError}</p><button type="button" className="outline" onClick={() => setHydrationHistoryRetry((value) => value + 1)}>Retry</button></div> : hydrationHistory?.data.some((day) => day.entries > 0) ? <div className="hydration-history-scroll"><div className="hydration-history-chart" role="img" aria-label={`Daily water intake for the last ${hydrationHistoryRange} days in millilitres`}>{hydrationHistory.data.map((day) => { const height = day.totalMl > 0 ? Math.max(3, day.totalMl / maxHydration * 100) : 0; const labelDate = new Date(`${day.date}T12:00:00Z`); return <div className="hydration-history-column" key={day.date} title={`${labelDate.toLocaleDateString(undefined, { month: "short", day: "numeric" })}: ${day.totalMl.toLocaleString()} ml`}><div className="hydration-history-track"><span className="hydration-history-fill" style={{ height: `${height}%` }} /></div><small>{labelDate.toLocaleDateString(undefined, { day: "numeric" })}</small></div>; })}</div></div> : <p className="muted">Log water to build your daily intake history.</p>}
+              </div>
+            </section></div>}
 
           {tab === "Running" && <StravaPanel
             callbackStatus={stravaCallbackStatus}

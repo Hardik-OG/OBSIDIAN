@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   DEFAULT_HYDRATION_PREFERENCES,
+  currentTimeZone,
   hydrationProgress,
   parseHydrationPreferences,
   reminderHours,
@@ -29,4 +30,8 @@ test("invalid persisted preferences fall back safely without enabling reminders"
     remindersEnabled: true,
   });
   assert.deepEqual(parseHydrationPreferences(null), DEFAULT_HYDRATION_PREFERENCES);
+});
+
+test("current time zone returns a usable IANA zone or UTC fallback", () => {
+  assert.equal(currentTimeZone(), Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC");
 });
