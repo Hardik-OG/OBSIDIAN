@@ -1,4 +1,7 @@
 import * as SecureStore from "expo-secure-store";
+import { ApiError, fetchJson, fetchWithTimeout } from "./http.js";
+
+export { ApiError } from "./http.js";
 
 const API_BASE_URL = (process.env.EXPO_PUBLIC_API_URL ?? "").replace(/\/$/, "");
 
@@ -33,22 +36,37 @@ export type TokenPair = {
   expiresIn: number;
 };
 
-export class ApiError extends Error {
-  status: number;
-  constructor(message: string, status: number) {
-    super(message);
-    this.name = "ApiError";
-    this.status = status;
+function requireTokenPair(value: unknown): TokenPair & { refreshExpiresAt?: string } {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    throw new ApiError("The OBSIDIAN service returned an unexpected authentication response.", 502);
   }
+  const result = value as Partial<TokenPair> & { refreshExpiresAt?: unknown };
+  if (
+    typeof result.accessToken !== "string" || !result.accessToken ||
+    typeof result.refreshToken !== "string" || !result.refreshToken ||
+    result.tokenType !== "Bearer" ||
+    typeof result.expiresIn !== "number" || result.expiresIn <= 0
+  ) {
+    throw new ApiError("The OBSIDIAN service returned an unexpected authentication response.", 502);
+  }
+  return {
+    accessToken: result.accessToken,
+    refreshToken: result.refreshToken,
+    tokenType: "Bearer",
+    expiresIn: result.expiresIn,
+    ...(typeof result.refreshExpiresAt === "string" ? { refreshExpiresAt: result.refreshExpiresAt } : {}),
+  };
 }
 
-async function parseResponse<T>(response: Response): Promise<T> {
-  const payload = await response.json().catch(() => ({}));
-  if (!response.ok) {
-    const message = typeof payload?.error === "string" ? payload.error : "Request failed";
-    throw new ApiError(message, response.status);
+function requireAuthUser(value: unknown): AuthUser {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    throw new ApiError("The OBSIDIAN service returned an unexpected authentication response.", 502);
   }
-  return payload as T;
+  const user = value as Partial<AuthUser>;
+  if (typeof user.id !== "string" || !user.id || typeof user.email !== "string" || !user.email) {
+    throw new ApiError("The OBSIDIAN service returned an unexpected authentication response.", 502);
+  }
+  return user as AuthUser;
 }
 
 export async function saveTokenPair(tokens: TokenPair): Promise<void> {
@@ -71,28 +89,23 @@ async function refreshAccessToken(): Promise<string | null> {
     const refreshToken = await SecureStore.getItemAsync(REFRESH_KEY);
     if (!refreshToken) return null;
 
-    let response: Response;
+    let result: unknown;
     try {
-      response = await fetch(apiUrl("/api/v1/auth/refresh"), {
+      result = await fetchJson<TokenPair & { refreshExpiresAt: string }>(apiUrl("/api/v1/auth/refresh"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ refreshToken }),
       });
-    } catch {
+    } catch (cause) {
+      if (cause instanceof ApiError && (cause.status === 401 || cause.status === 403)) await clearTokens();
       // A temporary network failure must not destroy a valid stored session.
       return null;
     }
 
-    if (response.status === 401 || response.status === 403) {
-      await clearTokens();
-      return null;
-    }
-    if (!response.ok) return null;
-
     try {
-      const result = await parseResponse<TokenPair & { refreshExpiresAt: string }>(response);
-      await saveTokenPair(result);
-      return result.accessToken;
+      const tokens = requireTokenPair(result);
+      await saveTokenPair(tokens);
+      return tokens.accessToken;
     } catch {
       return null;
     }
@@ -106,34 +119,35 @@ export async function restoreSession(): Promise<AuthUser | null> {
   if (!accessToken) return null;
 
   try {
-    const response = await fetch(apiUrl("/api/v1/auth/me"), {
+    const result = await fetchJson<{ user: AuthUser }>(apiUrl("/api/v1/auth/me"), {
       headers: { Authorization: `Bearer ${accessToken}` },
     });
-    if (response.status === 401) {
-      accessToken = await refreshAccessToken();
-      if (!accessToken) return null;
-      const retry = await fetch(apiUrl("/api/v1/auth/me"), {
+    return requireAuthUser(result.user);
+  } catch (cause) {
+    if (!(cause instanceof ApiError) || cause.status !== 401) return null;
+    accessToken = await refreshAccessToken();
+    if (!accessToken) return null;
+    try {
+      const retry = await fetchJson<{ user: AuthUser }>(apiUrl("/api/v1/auth/me"), {
         headers: { Authorization: `Bearer ${accessToken}` },
       });
-      const result = await parseResponse<{ user: AuthUser }>(retry);
-      return result.user;
+      return requireAuthUser(retry.user);
+    } catch {
+      return null;
     }
-    const result = await parseResponse<{ user: AuthUser }>(response);
-    return result.user;
-  } catch {
-    return null;
   }
 }
 
 export async function signIn(email: string, password: string): Promise<AuthUser> {
-  const response = await fetch(apiUrl("/api/v1/auth/login"), {
+  const response = await fetchJson<unknown>(apiUrl("/api/v1/auth/login"), {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ email, password }),
   });
-  const result = await parseResponse<{ user: AuthUser } & TokenPair>(response);
-  await saveTokenPair(result);
-  return result.user;
+  const tokens = requireTokenPair(response);
+  const user = requireAuthUser((response as { user?: unknown }).user);
+  await saveTokenPair(tokens);
+  return user;
 }
 
 export async function registerAccount(
@@ -142,7 +156,7 @@ export async function registerAccount(
   displayName: string,
   goal: string,
 ): Promise<AuthUser> {
-  const response = await fetch(apiUrl("/api/v1/auth/register"), {
+  const response = await fetchJson<unknown>(apiUrl("/api/v1/auth/register"), {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
@@ -152,9 +166,10 @@ export async function registerAccount(
       goal,
     }),
   });
-  const result = await parseResponse<{ user: AuthUser } & TokenPair>(response);
-  await saveTokenPair(result);
-  return result.user;
+  const tokens = requireTokenPair(response);
+  const user = requireAuthUser((response as { user?: unknown }).user);
+  await saveTokenPair(tokens);
+  return user;
 }
 
 
@@ -162,21 +177,22 @@ export async function signInWithProvider(
   provider: "google" | "apple",
   identityToken: string,
 ): Promise<AuthUser> {
-  const response = await fetch(apiUrl(`/api/v1/auth/${provider}`), {
+  const response = await fetchJson<unknown>(apiUrl(`/api/v1/auth/${provider}`), {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ identityToken }),
   });
-  const result = await parseResponse<{ user: AuthUser } & TokenPair>(response);
-  await saveTokenPair(result);
-  return result.user;
+  const tokens = requireTokenPair(response);
+  const user = requireAuthUser((response as { user?: unknown }).user);
+  await saveTokenPair(tokens);
+  return user;
 }
 
 export async function signOut(): Promise<void> {
   const refreshToken = await SecureStore.getItemAsync(REFRESH_KEY);
   if (refreshToken) {
     try {
-      await fetch(apiUrl("/api/v1/auth/logout"), {
+      await fetchWithTimeout(apiUrl("/api/v1/auth/logout"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ refreshToken }),
@@ -194,15 +210,31 @@ export async function apiRequest<T>(path: string, init: RequestInit = {}): Promi
   let accessToken = await SecureStore.getItemAsync(ACCESS_KEY);
   if (accessToken) headers.set("Authorization", `Bearer ${accessToken}`);
 
-  let response = await fetch(apiUrl(path), { ...init, headers });
-  if (response.status === 401) {
+  try {
+    return await fetchJson<T>(apiUrl(path), { ...init, headers });
+  } catch (cause) {
+    if (!(cause instanceof ApiError) || cause.status !== 401) throw cause;
     accessToken = await refreshAccessToken();
-    if (accessToken) {
-      headers.set("Authorization", `Bearer ${accessToken}`);
-      response = await fetch(apiUrl(path), { ...init, headers });
-    }
+    if (!accessToken) throw cause;
+    headers.set("Authorization", `Bearer ${accessToken}`);
+    return fetchJson<T>(apiUrl(path), { ...init, headers });
   }
-  return parseResponse<T>(response);
+}
+
+export async function apiUpload<T>(path: string, body: FormData): Promise<T> {
+  const headers = new Headers();
+  let accessToken = await SecureStore.getItemAsync(ACCESS_KEY);
+  if (accessToken) headers.set("Authorization", `Bearer ${accessToken}`);
+
+  try {
+    return await fetchJson<T>(apiUrl(path), { method: "POST", headers, body });
+  } catch (cause) {
+    if (!(cause instanceof ApiError) || cause.status !== 401) throw cause;
+    accessToken = await refreshAccessToken();
+    if (!accessToken) throw cause;
+    headers.set("Authorization", `Bearer ${accessToken}`);
+    return fetchJson<T>(apiUrl(path), { method: "POST", headers, body });
+  }
 }
 
 export function apiBaseUrl(): string {

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator, KeyboardAvoidingView, Platform, SafeAreaView, ScrollView,
   StatusBar, StyleSheet, Text, TextInput, TouchableOpacity, View,
@@ -6,6 +6,7 @@ import {
 import * as AppleAuthentication from "expo-apple-authentication";
 import GoogleSignInButton from "../components/GoogleSignInButton";
 import { ApiError, type AuthUser, registerAccount, signIn, signInWithProvider } from "../lib/api";
+import { createSubmissionGate, runWithSubmissionState } from "../lib/submission-gate";
 
 const colors = {
   bg: "#090A0B", panel: "#17191C", line: "#30343A",
@@ -24,6 +25,7 @@ export default function AuthScreen({ onAuthenticated }: Props) {
   const [error, setError] = useState("");
   const [socialBusy, setSocialBusy] = useState(false);
   const [appleAvailable, setAppleAvailable] = useState(false);
+  const submitGate = useRef(createSubmissionGate()).current;
 
   const googleIosClientId = process.env.EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID;
   const googleAndroidClientId = process.env.EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID;
@@ -71,7 +73,7 @@ export default function AuthScreen({ onAuthenticated }: Props) {
     }
   };
 
-  const submit = async () => {
+  const submit = async () => submitGate(async () => {
     setError("");
     if (!email.trim() || !password) {
       setError("Enter your email and password to continue.");
@@ -81,21 +83,20 @@ export default function AuthScreen({ onAuthenticated }: Props) {
       setError("Use a password with at least 10 characters.");
       return;
     }
-    setBusy(true);
-    try {
-      const user = mode === "register"
-        ? await registerAccount(email.trim(), password, name.trim(), goal)
-        : await signIn(email.trim(), password);
-      setPassword("");
-      onAuthenticated(user);
-    } catch (cause) {
-      setError(cause instanceof ApiError
-        ? cause.message
-        : "Could not reach OBSIDIAN. Check the API URL and connection.");
-    } finally {
-      setBusy(false);
-    }
-  };
+    await runWithSubmissionState(setBusy, async () => {
+      try {
+        const user = mode === "register"
+          ? await registerAccount(email.trim(), password, name.trim(), goal)
+          : await signIn(email.trim(), password);
+        setPassword("");
+        onAuthenticated(user);
+      } catch (cause) {
+        setError(cause instanceof ApiError
+          ? cause.message
+          : "Could not reach OBSIDIAN. Check the API URL and connection.");
+      }
+    });
+  });
 
   return (
     <SafeAreaView style={styles.safe}>
