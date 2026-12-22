@@ -34,6 +34,13 @@
 - **Phase B (`0512174`, pushed):** Implemented persistent mobile offline workout sync queue (`workout-sync-core.ts`, `workout-sync-queue.ts`, `TrainingScreen.tsx`) with exponential backoff, idempotent retries, and pending-sync banner; wired `hydrationGoalMl` profile sync, 90-day PR & weekly volume analytics, and account export/deletion into `apps/mobile/App.tsx`. Mobile TypeScript and 32/32 unit tests passed.
 - **Phase C (committed & pushed):** Added `PlanBuilderModal` edit mode (`PUT /api/v1/plans/:id`) and plan deletion (`DELETE /api/v1/plans/:id`), expandable workout session set-level details in Progress, GPX/TCX/FIT file upload in `StravaPanel` + `FormData` support in `apps/web/src/lib/api.ts`, `hydrationGoalMl` profile sync, and a `Profile` tab (edit profile, export JSON data, delete account). Web TypeScript, Vite build, and 20/20 unit tests passed.
 
+## Post-Implementation Verification (`2026-12-22`)
+
+- **GitHub CI (`OBSIDIAN CI`, run `51116063214` on `0c01f7f`):** **Completed successfully** (PostgreSQL 16, `db:generate`, `db:push`, `db:seed`, `pnpm typecheck`, `@obsidian/mobile test`, `@obsidian/api build`, `test-reliability.mjs`, `test-local-day.mjs`, `test:strava`, `test:activity-import`, `@obsidian/web test`, `@obsidian/web build`, and live API `smoke-test.mjs`).
+- **Android Preview APK (`OBSIDIAN Android standalone preview APK`, run `51115774667` on `0512174`):** **Completed successfully** (`expo prebuild --platform android`, `./gradlew assembleRelease`, embedded `assets/index.android.bundle` verified).
+- **Live Endpoints:** `https://obsidian-ruddy-one.vercel.app/` (`200`), `https://obsidian-api-live.onrender.com/health` (`200`), `GET /api/v1/exercises` (`200`, `12` exercises), `POST /api/v1/auth/register` invalid-payload validation (`400` JSON).
+- **Database Readiness Action Required Before Live Auth:** Apply `FitnessProfile.hydrationGoalMl` (`INTEGER NOT NULL DEFAULT 2500`) to production Neon via `pnpm --filter @obsidian/api db:push` (or `ALTER TABLE "FitnessProfile" ADD COLUMN IF NOT EXISTS "hydrationGoalMl" INTEGER NOT NULL DEFAULT 2500;`) upon explicit approval.
+
 ## Remaining External / Device Blockers
-- **Local PostgreSQL credentials / Docker:** Local Postgres on port 5432 rejects default credentials and Docker is not installed, so live DB smoke tests (`smoke-test.mjs`, `test-strava.mjs`, `test-activity-import.mjs`) run in GitHub Actions CI (`ci.yml`) rather than locally.
+- **Local Android SDK / macOS:** Android SDK is not installed locally (`ANDROID_HOME` unset), and no macOS/Xcode environment is available for iOS builds.
 - **Physical Device Verification:** Native Android/iOS launcher icon & splash rendering, `expo-notifications` delivery, `expo-audio` / `expo-haptics` physical playback, and native `expo-share-intent` share sheet require physical device testing.
