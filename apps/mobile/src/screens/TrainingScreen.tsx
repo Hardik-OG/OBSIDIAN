@@ -18,6 +18,13 @@ import { ApiError, apiRequest } from "../lib/api";
 import { hydrationProgress } from "../lib/hydration";
 import { playFeedback, playSelectionFeedback } from "../lib/feedback";
 import { clearWorkoutDraft, loadWorkoutDraft, saveWorkoutDraft } from "../lib/workout-draft-storage";
+import {
+  enqueueWorkoutSync,
+  flushWorkoutSyncQueue,
+  isRetryableSyncStatus,
+  loadWorkoutSyncQueue,
+  type QueuedWorkout,
+} from "../lib/workout-sync-queue";
 import { formatWheelWeight, weightAtWheelIndex, weightWheelIndex, WEIGHT_WHEEL_VALUES } from "../lib/weight-wheel";
 import {
   buildWorkoutPayload,
@@ -229,6 +236,55 @@ export default function TrainingScreen({
   const [draftRestored, setDraftRestored] = useState(false);
   const [draftStorageError, setDraftStorageError] = useState("");
   const [weightPickerSetIndex, setWeightPickerSetIndex] = useState<number | null>(null);
+  const [pendingSync, setPendingSync] = useState<QueuedWorkout[]>([]);
+  const [syncBusy, setSyncBusy] = useState(false);
+  const [syncNotice, setSyncNotice] = useState("");
+
+  const syncPendingWorkouts = useCallback(async (force = false) => {
+    setSyncBusy(true);
+    try {
+      const result = await flushWorkoutSyncQueue(
+        userId,
+        async (item) => {
+          const response = await apiRequest<{ session: WorkoutSession }>("/api/v1/workout-sessions", {
+            method: "POST",
+            headers: { "Idempotency-Key": item.requestKey },
+            body: JSON.stringify(item.payload),
+          });
+          return response.session;
+        },
+        { force },
+      );
+      setPendingSync(result.remaining);
+      if (result.synced.length > 0) {
+        result.synced.forEach((session) => onSessionSaved(session));
+        setSyncNotice(`Synced ${result.synced.length} offline ${result.synced.length === 1 ? "workout" : "workouts"}.`);
+      }
+    } finally {
+      setSyncBusy(false);
+    }
+  }, [onSessionSaved, userId]);
+
+  useEffect(() => {
+    let active = true;
+    void loadWorkoutSyncQueue(userId).then((items) => {
+      if (!active) return;
+      setPendingSync(items);
+      if (items.length > 0) void syncPendingWorkouts(false);
+    });
+    const subscription = AppState.addEventListener("change", (state) => {
+      if (state === "active") void syncPendingWorkouts(false);
+    });
+    return () => { active = false; subscription.remove(); };
+  }, [syncPendingWorkouts, userId]);
+
+  useEffect(() => {
+    if (!pendingSync.length) return;
+    const timer = setInterval(() => {
+      void syncPendingWorkouts(false);
+    }, 15_000);
+    return () => clearInterval(timer);
+  }, [pendingSync.length, syncPendingWorkouts]);
 
   const loadPlans = useCallback(async () => {
     setPlansLoading(true);
@@ -452,9 +508,9 @@ export default function TrainingScreen({
 
     setFinishBusy(true);
     setFinishError("");
+    const finishedAt = new Date().toISOString();
+    const payload = buildWorkoutPayload(draft, finishedAt);
     try {
-      const finishedAt = new Date().toISOString();
-      const payload = buildWorkoutPayload(draft, finishedAt);
       const result = await apiRequest<{ session: WorkoutSession }>("/api/v1/workout-sessions", {
         method: "POST",
         headers: { "Idempotency-Key": draft.requestKey },
@@ -466,6 +522,28 @@ export default function TrainingScreen({
       setDraft(null);
       dismissRest();
     } catch (cause) {
+      const status = cause instanceof ApiError ? cause.status : undefined;
+      if (isRetryableSyncStatus(status)) {
+        try {
+          const queued = await enqueueWorkoutSync(
+            userId,
+            draft.requestKey,
+            payload,
+            Date.now(),
+            cause instanceof Error ? cause.message : "Offline",
+          );
+          setPendingSync(queued);
+          setSyncNotice(`“${draft.title}” was saved offline on this device. OBSIDIAN will sync it automatically when connected.`);
+          void playFeedback("workout", "complete");
+          setDraft(null);
+          dismissRest();
+          onWorkoutStateChange(false);
+          onReturnToToday();
+          return;
+        } catch {
+          // Fall through to keeping the draft on screen if queue storage itself fails.
+        }
+      }
       // Keep the draft and request key so retrying after a lost response cannot create a duplicate.
       setFinishError(cause instanceof ApiError ? cause.message : "Could not save this workout. Your entries are still here; check your connection and retry.");
     } finally {
@@ -699,6 +777,14 @@ export default function TrainingScreen({
       <Text style={styles.eyebrow}>{view === "today" ? "YOUR TRAINING" : "PROGRAMMING"}</Text>
       <Text style={styles.title}>{view === "today" ? "Today" : "Your plans"}</Text>
       <Text style={styles.muted}>{view === "today" ? "Your schedule, taken from the plan you selected." : "Choose a plan and review its saved training days."}</Text>
+      {pendingSync.length > 0 ? (
+        <View style={styles.stateCard}>
+          <Text style={styles.cardEyebrow}>OFFLINE SYNC QUEUE</Text>
+          <Text style={styles.dayTitle}>{pendingSync.length} {pendingSync.length === 1 ? "workout" : "workouts"} waiting to sync</Text>
+          <Text style={styles.dayDetail}>{pendingSync[0]?.lastError || "Saved safely on this device with automatic retry."}</Text>
+          <Action label={syncBusy ? "SYNCING…" : "SYNC NOW"} secondary disabled={syncBusy} onPress={() => { void syncPendingWorkouts(true); }} />
+        </View>
+      ) : syncNotice ? <Text style={styles.smallNote}>{syncNotice}</Text> : null}
 
       <View style={styles.sectionTitle}>
         <Text style={styles.sectionHeading}>SAVED PLANS</Text>

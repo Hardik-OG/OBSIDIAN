@@ -26,6 +26,7 @@ export type AuthUser = {
     trainingDays?: number;
     equipment?: string[];
     limitations?: string | null;
+    hydrationGoalMl?: number | null;
   } | null;
 };
 

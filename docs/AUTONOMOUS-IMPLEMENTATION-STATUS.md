@@ -28,8 +28,11 @@
 - TypeScript checks (`api`, `web`, `mobile`): all passed
 - Web Vite production build: passed (`240.33 kB` JS, `33.99 kB` CSS)
 
+## Phase Progress
+
+- **Phase A (`06feb42`, pushed):** Added `FitnessProfile.hydrationGoalMl`, `PUT /api/v1/plans/:id`, `GET /api/v1/auth/export`, `DELETE /api/v1/auth/account`, `apps/api/tsconfig.json` `types: ["node"]`, and smoke-test assertions. API TypeScript, build, and 14/14 unit tests passed.
+- **Phase B (committed & pushed):** Implemented persistent mobile offline workout sync queue (`workout-sync-core.ts`, `workout-sync-queue.ts`, `TrainingScreen.tsx`) with exponential backoff, idempotent retries, and pending-sync banner; wired `hydrationGoalMl` profile sync, 90-day PR & weekly volume analytics, and account export/deletion into `apps/mobile/App.tsx`. Mobile TypeScript and 32/32 unit tests passed.
+
 ## Next Tasks
-1. **Phase A (API & Database):** Add `hydrationGoalMl` to `FitnessProfile` + baseline Prisma migration, `PUT /api/v1/plans/:id`, `GET /api/v1/auth/export`, `DELETE /api/v1/auth/account`, and pin `"types": ["node"]` in `apps/api/tsconfig.json`.
-2. **Phase B (Mobile Offline Queue & Analytics):** Implement persistent workout sync queue with exponential backoff + sync status, sync `hydrationGoalMl` with profile, and wire `/api/v1/metrics/analytics` into Mobile Progress.
-3. **Phase C (Web Feature Parity):** Add plan edit/delete, workout session set-level detail modal/drawer, GPX/TCX/FIT file upload in `StravaPanel`, `hydrationGoalMl` profile sync, and Profile/Account section (edit profile, export data, delete account).
-4. **Phase D (QA & Final Verification):** Expand automated tests, run full typechecks/builds/CI verification, and update status docs.
+1. **Phase C (Web Feature Parity):** Add plan edit/delete, workout session set-level detail view, GPX/TCX/FIT file upload in `StravaPanel`, `hydrationGoalMl` profile sync, and Profile/Account section (edit profile, export data, delete account).
+2. **Phase D (QA & Final Verification):** Expand automated tests, run full typechecks/builds/CI verification, and update status docs.

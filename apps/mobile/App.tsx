@@ -23,13 +23,19 @@ import {
   syncHydrationReminders,
 } from "./src/lib/hydration-reminders";
 import {
-  Image, ScrollView, StatusBar, StyleSheet, Text, TextInput, TouchableOpacity,
+  Alert, Image, ScrollView, Share, StatusBar, StyleSheet, Text, TextInput, TouchableOpacity,
   View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
 type Tab = "Today" | "Plan" | "Run" | "Progress" | "Profile";
 type HydrationHistory = { range: number; data: Array<{ date: string; totalMl: number; entries: number }> };
+type MobileAnalytics = {
+  range: string;
+  weeks: Array<{ weekStart: string; totalVolumeKg: number; workingSets: number; sessions: number }>;
+  personalRecords: Array<{ exerciseSlug: string; exerciseName: string; bestWeightKg: number; bestEstimated1RmKg: number; reps: number; date: string }>;
+  totalSessions: number;
+};
 const palette = {
   bg: "#090A0B", panel: "#17191C", panel2: "#202328", line: "#30343A",
   gold: "#BFA477", ivory: "#F2F0EA", muted: "#96999F", green: "#9EB49A",
@@ -75,6 +81,9 @@ export default function App() {
   const [sharedActivity, setSharedActivity] = useState<SharedActivity | null>(null);
   const [activityRefreshSignal, setActivityRefreshSignal] = useState(0);
   const [profileEditing, setProfileEditing] = useState(false);
+  const [analytics, setAnalytics] = useState<MobileAnalytics | null>(null);
+  const [accountBusy, setAccountBusy] = useState(false);
+  const [accountStatus, setAccountStatus] = useState("");
 
   useEffect(() => {
     let active = true;
@@ -151,7 +160,11 @@ export default function App() {
     setHydrationSettingsReady(false);
     void loadHydrationPreferences(user.id).then((preferences) => {
       if (!active) return;
-      setHydrationPreferences(preferences);
+      const profileGoal = user.profile?.hydrationGoalMl;
+      const merged = profileGoal && profileGoal >= 500 && profileGoal <= 7_000
+        ? { ...preferences, dailyGoalMl: profileGoal }
+        : preferences;
+      setHydrationPreferences(merged);
       setHydrationSettingsReady(true);
     });
     void loadFeedbackPreferences(user.id).then((preferences) => {
@@ -209,6 +222,9 @@ export default function App() {
       .then((result) => { if (active) setRecentSessions(result.data); })
       .catch(() => { if (active) setRecentError("Could not load recent workouts. Check the API connection."); })
       .finally(() => { if (active) setRecentLoading(false); });
+    apiRequest<MobileAnalytics>("/api/v1/metrics/analytics?range=90")
+      .then((result) => { if (active) setAnalytics(result); })
+      .catch(() => undefined);
     return () => { active = false; };
   }, [user?.id]);
   const addWater = async (amountMl: number) => {
@@ -244,7 +260,18 @@ export default function App() {
     setHydrationPreferences(next);
     try {
       await saveHydrationPreferences(user.id, next);
-      setHydrationStatus("Hydration settings saved on this device.");
+      if (patch.dailyGoalMl !== undefined) {
+        await apiRequest("/api/v1/profile", {
+          method: "PUT",
+          body: JSON.stringify({ hydrationGoalMl: next.dailyGoalMl }),
+        }).then(() => {
+          setUser((current) => current ? {
+            ...current,
+            profile: current.profile ? { ...current.profile, hydrationGoalMl: next.dailyGoalMl } : { hydrationGoalMl: next.dailyGoalMl },
+          } : current);
+        }).catch(() => undefined);
+      }
+      setHydrationStatus(patch.dailyGoalMl !== undefined ? "Hydration goal synced to your account." : "Hydration settings saved on this device.");
     } catch {
       setHydrationPreferences(previous);
       setHydrationStatus("Settings could not be saved. Try again.");
@@ -320,6 +347,57 @@ export default function App() {
         setLatestWeight(result.latestWeightKg);
       })
       .catch(() => undefined);
+    void apiRequest<MobileAnalytics>("/api/v1/metrics/analytics?range=90")
+      .then((result) => setAnalytics(result))
+      .catch(() => undefined);
+  };
+  const exportAccountData = async () => {
+    if (accountBusy) return;
+    setAccountBusy(true);
+    setAccountStatus("");
+    try {
+      const data = await apiRequest<Record<string, unknown>>("/api/v1/auth/export");
+      await Share.share({
+        title: "OBSIDIAN Account Export",
+        message: JSON.stringify(data, null, 2),
+      });
+      setAccountStatus("Account data export ready.");
+    } catch (cause) {
+      setAccountStatus(cause instanceof ApiError ? cause.message : "Could not export account data.");
+    } finally {
+      setAccountBusy(false);
+    }
+  };
+  const confirmDeleteAccount = () => {
+    if (accountBusy) return;
+    Alert.alert(
+      "Delete OBSIDIAN account?",
+      "This permanently deletes your account, workout plans, logged sessions, hydration logs, body-weight history, and imported activities.",
+      [
+        { text: "Cancel", style: "cancel" },
+        {
+          text: "Delete permanently",
+          style: "destructive",
+          onPress: () => {
+            void (async () => {
+              setAccountBusy(true);
+              setAccountStatus("");
+              try {
+                await apiRequest("/api/v1/auth/account", {
+                  method: "DELETE",
+                  body: JSON.stringify({ confirm: "DELETE" }),
+                });
+                await handleSignOut();
+              } catch (cause) {
+                setAccountStatus(cause instanceof ApiError ? cause.message : "Could not delete account.");
+              } finally {
+                setAccountBusy(false);
+              }
+            })();
+          },
+        },
+      ],
+    );
   };
   const maxDailyHydration = Math.max(1, ...(hydrationHistory?.data.map((day) => day.totalMl) ?? [1]));
   const renderProgress = () => <ScrollView contentContainerStyle={styles.content}>
@@ -327,6 +405,30 @@ export default function App() {
     <View style={styles.statsGrid}><View style={styles.statCard}><Text style={styles.statValue}>{weeklySessions}</Text><Text style={styles.statLabel}>SESSIONS LAST 7 DAYS</Text></View><View style={styles.statCard}><Text style={styles.statValue}>{latestWeight === null ? "—" : latestWeight.toFixed(1)}</Text><Text style={styles.statLabel}>BODY WEIGHT · KG</Text></View><View style={styles.statCard}><Text style={styles.statValue}>{recentSessions.length}</Text><Text style={styles.statLabel}>RECENT SESSIONS</Text></View><View style={styles.statCard}><Text style={styles.statValue}>{recentSessions.reduce((total, session) => total + session.exercises.reduce((exerciseTotal, exercise) => exerciseTotal + exercise.sets.filter((set) => set.completed).length, 0), 0)}</Text><Text style={styles.statLabel}>COMPLETED SETS · RECENT</Text></View></View>
     <View style={styles.card}><Text style={styles.cardEyebrow}>HYDRATION HISTORY</Text><View style={styles.hydrationHistoryHeader}><Text style={styles.dayTitle}>Daily intake</Text><View style={styles.preferenceActions}>{([7, 30, 90] as const).map((days) => <TouchableOpacity key={days} accessibilityRole="button" accessibilityState={{ selected: hydrationHistoryRange === days }} onPress={() => setHydrationHistoryRange(days)} style={[styles.preferenceButton, hydrationHistoryRange === days && styles.preferenceButtonActive]}><Text style={[styles.preferenceText, hydrationHistoryRange === days && styles.preferenceTextActive]}>{days}D</Text></TouchableOpacity>)}</View></View>{hydrationHistoryLoading ? <Text style={styles.dayDetail}>Loading saved hydration…</Text> : hydrationHistoryError ? <><Text accessibilityRole="alert" style={styles.errorText}>{hydrationHistoryError}</Text><Action label="RETRY HISTORY" secondary onPress={() => setHydrationHistoryRetry((value) => value + 1)} /></> : hydrationHistory?.data.length ? <ScrollView horizontal showsHorizontalScrollIndicator={false}><View style={styles.hydrationHistoryChart} accessibilityLabel={`Daily water intake for the last ${hydrationHistoryRange} days`}>{hydrationHistory.data.map((day) => { const height = day.totalMl > 0 ? Math.max(4, day.totalMl / maxDailyHydration * 100) : 0; return <View key={day.date} style={styles.hydrationHistoryColumn} accessibilityLabel={`${day.date}: ${day.totalMl} millilitres`}><View style={styles.hydrationHistoryTrack}><View style={[styles.hydrationHistoryFill, { height: `${height}%` }]} /></View><Text style={styles.hydrationHistoryLabel}>{day.date.slice(-2)}</Text></View>; })}</View></ScrollView> : <Text style={styles.dayDetail}>Your daily intake history will appear after you log water.</Text>}</View>
     <View style={styles.card}><Text style={styles.cardEyebrow}>BODY WEIGHT</Text><Text style={styles.dayTitle}>Track your trend</Text><TextInput value={weightInput} onChangeText={setWeightInput} keyboardType="decimal-pad" placeholder="Weight in kg" placeholderTextColor={palette.muted} style={styles.setInput} /><Action label="SAVE WEIGHT" secondary onPress={() => { void saveBodyWeight(); }} />{weightStatus ? <Text style={styles.smallNote}>{weightStatus}</Text> : null}</View>
+    <View style={styles.card}>
+      <Text style={styles.cardEyebrow}>PERSONAL RECORDS · 90 DAYS</Text><Text style={styles.dayTitle}>Estimated 1RM</Text>
+      {analytics?.personalRecords.length ? analytics.personalRecords.slice(0, 6).map((record) => (
+        <View key={record.exerciseSlug} style={styles.historyRow}>
+          <View style={styles.dayInfo}>
+            <Text style={styles.dayTitle}>{record.exerciseName}</Text>
+            <Text style={styles.dayDetail}>{record.bestWeightKg} kg × {record.reps} reps · {new Date(record.date).toLocaleDateString()}</Text>
+          </View>
+          <Text style={styles.historySets}>{record.bestEstimated1RmKg} kg</Text>
+        </View>
+      )) : <Text style={styles.dayDetail}>Complete weighted sets to calculate estimated one-rep max records.</Text>}
+    </View>
+    <View style={styles.card}>
+      <Text style={styles.cardEyebrow}>WEEKLY VOLUME · 90 DAYS</Text><Text style={styles.dayTitle}>Training load</Text>
+      {analytics?.weeks.length ? analytics.weeks.slice(-6).reverse().map((week) => (
+        <View key={week.weekStart} style={styles.historyRow}>
+          <View style={styles.dayInfo}>
+            <Text style={styles.dayTitle}>Week of {week.weekStart}</Text>
+            <Text style={styles.dayDetail}>{week.sessions} sessions · {week.workingSets} completed sets</Text>
+          </View>
+          <Text style={styles.historySets}>{Math.round(week.totalVolumeKg).toLocaleString()} kg</Text>
+        </View>
+      )) : <Text style={styles.dayDetail}>Weekly volume will appear once you complete weighted sets.</Text>}
+    </View>
     <View style={styles.card}>
       <Text style={styles.cardEyebrow}>SESSION HISTORY</Text><Text style={styles.dayTitle}>Recent workouts</Text>
       {recentLoading ? <Text style={styles.dayDetail}>Loading your saved sessions…</Text> : null}
@@ -348,7 +450,14 @@ export default function App() {
   const renderProfile = () => <ScrollView contentContainerStyle={styles.content}>
     <Text style={styles.eyebrow}>PREFERENCES</Text><Text style={styles.h1}>Your profile</Text>
     <View style={styles.card}><Text style={styles.cardEyebrow}>TRAINING PROFILE</Text><Text style={styles.dayTitle}>{user?.profile?.displayName || "OBSIDIAN member"}</Text><Text style={styles.dayDetail}>{user?.profile?.goal?.replaceAll("_", " ") ?? "General fitness"} · {user?.profile?.trainingDays ?? 4} days per week</Text><Text style={styles.dayDetail}>Height · {user?.profile?.heightCm ? `${user.profile.heightCm} cm` : "Not set"}</Text><Text style={styles.dayDetail}>Experience · {user?.profile?.experience || "Not set"}</Text><Text style={styles.dayDetail}>Equipment · {user?.profile?.equipment?.join(", ") || "Not set"}</Text><Action label="EDIT PROFILE" onPress={() => setProfileEditing(true)} /></View>
-    <View style={styles.card}><Text style={styles.cardEyebrow}>ACCOUNT</Text><Text style={styles.dayTitle}>{user?.email}</Text><Action label="SIGN OUT" secondary onPress={() => { void handleSignOut(); }} /></View>
+    <View style={styles.card}>
+      <Text style={styles.cardEyebrow}>ACCOUNT</Text>
+      <Text style={styles.dayTitle}>{user?.email}</Text>
+      <Action label="SIGN OUT" secondary onPress={() => { void handleSignOut(); }} />
+      <Action label={accountBusy ? "PREPARING EXPORT…" : "EXPORT MY DATA"} secondary onPress={() => { void exportAccountData(); }} />
+      <Action label="DELETE ACCOUNT" secondary onPress={confirmDeleteAccount} />
+      {accountStatus ? <Text style={styles.smallNote}>{accountStatus}</Text> : null}
+    </View>
     <View style={styles.card}>
       <Text style={styles.cardEyebrow}>HYDRATION</Text>
       <Text style={styles.dayTitle}>Daily goal · {hydrationPreferences.dailyGoalMl.toLocaleString()} ml</Text>
