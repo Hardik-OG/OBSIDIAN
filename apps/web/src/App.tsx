@@ -14,7 +14,18 @@ import StravaPanel from "./components/StravaPanel";
 import PlanBuilderModal from "./components/PlanBuilderModal";
 import { selectPlanId } from "./lib/plan-builder";
 
-type User = { id: string; email: string; profile?: { displayName?: string | null; goal?: string } | null };
+type User = {
+  id: string;
+  email: string;
+  profile?: {
+    displayName?: string | null;
+    goal?: string;
+    heightCm?: number | null;
+    trainingDays?: number;
+    experience?: string | null;
+    hydrationGoalMl?: number | null;
+  } | null;
+};
 type Exercise = { slug: string; name: string; equipment?: string };
 type LogSetValue = { reps: string; weight: string; completed: boolean };
 type PlanExercise = { id: string; targetSets: number; repMin: number; repMax: number; restSeconds: number; exercise: Exercise };
@@ -90,7 +101,9 @@ export default function App() {
   const [plans, setPlans] = useState<Plan[]>([]);
   const [selectedPlanId, setSelectedPlanId] = useState("");
   const [planBuilderOpen, setPlanBuilderOpen] = useState(false);
+  const [editingPlan, setEditingPlan] = useState<Plan | null>(null);
   const [sessions, setSessions] = useState<Session[]>([]);
+  const [expandedSessionId, setExpandedSessionId] = useState<string | null>(null);
   const [analytics, setAnalytics] = useState<Analytics | null>(null);
   const [analyticsRange, setAnalyticsRange] = useState<AnalyticsRange>("90");
   const [analyticsLoading, setAnalyticsLoading] = useState(false);
@@ -108,8 +121,14 @@ export default function App() {
   const [stravaCallbackStatus, setStravaCallbackStatus] = useState<string | null>(null);
   const [weightInput, setWeightInput] = useState("");
   const [selectedDay, setSelectedDay] = useState<PlanDay | null>(null);
+  const [loggerStartedAt, setLoggerStartedAt] = useState<string>("");
   const [logValues, setLogValues] = useState<Record<string, LogSetValue[]>>({});
   const [notice, setNotice] = useState("");
+  const [profileName, setProfileName] = useState("");
+  const [profileGoal, setProfileGoal] = useState("GENERAL_FITNESS");
+  const [profileHeight, setProfileHeight] = useState("");
+  const [profileDays, setProfileDays] = useState("4");
+  const [profileExperience, setProfileExperience] = useState("Intermediate");
   const clearStravaCallbackStatus = useCallback(() => setStravaCallbackStatus(null), []);
 
   const loadDashboard = useCallback(async () => {
@@ -195,6 +214,16 @@ export default function App() {
 
   useEffect(() => {
     if (!user) return;
+    setProfileName(user.profile?.displayName ?? "");
+    setProfileGoal(user.profile?.goal ?? "GENERAL_FITNESS");
+    setProfileHeight(user.profile?.heightCm ? String(user.profile.heightCm) : "");
+    setProfileDays(String(user.profile?.trainingDays ?? 4));
+    setProfileExperience(user.profile?.experience ?? "Intermediate");
+    const serverGoal = user.profile?.hydrationGoalMl;
+    if (typeof serverGoal === "number" && serverGoal >= 500 && serverGoal <= 7_000) {
+      setHydrationGoalMl(serverGoal);
+      return;
+    }
     try {
       const stored = Number(localStorage.getItem(`obsidian.hydration-goal.${user.id}`));
       if (Number.isInteger(stored) && stored >= 500 && stored <= 7_000) setHydrationGoalMl(stored);
@@ -202,7 +231,7 @@ export default function App() {
     } catch {
       setHydrationGoalMl(2_500);
     }
-  }, [user?.id]);
+  }, [user?.id, user?.profile?.hydrationGoalMl]);
 
   const currentPlan = plans.find((plan) => plan.id === selectedPlanId) ?? plans[0] ?? null;
   const latestWeight = weights[0]?.weightKg ?? summary?.latestWeightKg ?? null;
@@ -253,6 +282,7 @@ export default function App() {
 
   function openLogger(day: PlanDay) {
     setSelectedDay(day);
+    setLoggerStartedAt(new Date().toISOString());
     setError("");
     const next: Record<string, LogSetValue[]> = {};
     day.exercises.forEach((item) => {
@@ -350,7 +380,7 @@ export default function App() {
         body: JSON.stringify({
           planId: currentPlan.id,
           title: selectedDay.title,
-          startedAt: now,
+          startedAt: loggerStartedAt || now,
           finishedAt: now,
           exercises: exerciseLogs,
         }),
@@ -378,7 +408,99 @@ export default function App() {
     const next = Math.max(500, Math.min(7_000, hydrationGoalMl + delta));
     setHydrationGoalMl(next);
     if (user) {
-      try { localStorage.setItem(`obsidian.hydration-goal.${user.id}`, String(next)); } catch { setNotice("Hydration goal changed for this visit but could not be saved by the browser."); }
+      try { localStorage.setItem(`obsidian.hydration-goal.${user.id}`, String(next)); } catch { /* local fallback */ }
+      void request<{ profile: NonNullable<User["profile"]> }>("/api/v1/profile", {
+        method: "PUT",
+        body: JSON.stringify({ hydrationGoalMl: next }),
+      }).then((result) => {
+        setUser((current) => current ? { ...current, profile: result.profile } : current);
+      }).catch(() => undefined);
+    }
+  }
+
+  async function deletePlan(plan: Plan) {
+    if (!window.confirm(`Delete “${plan.name}”? Existing logged workouts from this plan will remain in your history.`)) return;
+    setBusy(true);
+    setError("");
+    try {
+      await request<void>(`/api/v1/plans/${encodeURIComponent(plan.id)}`, { method: "DELETE" });
+      await loadDashboard();
+      setNotice(`Deleted “${plan.name}”.`);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Unable to delete plan.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function saveProfile(event: FormEvent) {
+    event.preventDefault();
+    setBusy(true);
+    setError("");
+    try {
+      const heightValue = profileHeight.trim() ? Number(profileHeight) : null;
+      if (heightValue !== null && (!Number.isFinite(heightValue) || heightValue < 80 || heightValue > 250)) {
+        throw new Error("Height must be between 80 and 250 cm.");
+      }
+      const daysValue = Number(profileDays);
+      if (!Number.isInteger(daysValue) || daysValue < 1 || daysValue > 7) {
+        throw new Error("Training days must be between 1 and 7.");
+      }
+      const result = await request<{ profile: NonNullable<User["profile"]> }>("/api/v1/profile", {
+        method: "PUT",
+        body: JSON.stringify({
+          displayName: profileName.trim() || undefined,
+          goal: profileGoal,
+          heightCm: heightValue,
+          trainingDays: daysValue,
+          experience: profileExperience.trim() || null,
+          hydrationGoalMl,
+        }),
+      });
+      setUser((current) => current ? { ...current, profile: result.profile } : current);
+      setNotice("Profile updated.");
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Unable to update profile.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function exportAccountData() {
+    setBusy(true);
+    setError("");
+    try {
+      const data = await request<Record<string, unknown>>("/api/v1/auth/export");
+      const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = `obsidian-export-${new Date().toISOString().slice(0, 10)}.json`;
+      anchor.click();
+      URL.revokeObjectURL(url);
+      setNotice("Your OBSIDIAN data export has been downloaded.");
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Unable to export account data.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function deleteAccount() {
+    if (!window.confirm("Permanently delete your OBSIDIAN account and all associated workouts, plans, and metrics? This cannot be undone.")) return;
+    setBusy(true);
+    setError("");
+    try {
+      await request<void>("/api/v1/auth/account", {
+        method: "DELETE",
+        body: JSON.stringify({ confirm: "DELETE" }),
+      });
+      clearTokens();
+      setUser(null); setPlans([]); setSessions([]); setAnalytics(null); setSelectedDay(null);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Unable to delete account.");
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -426,7 +548,7 @@ export default function App() {
     </main>
   );
 
-  const navItems = ["Overview", "Training", "Progress", "Body & hydration", "Running"];
+  const navItems = ["Overview", "Training", "Progress", "Body & hydration", "Running", "Profile"];
   const weekDays = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 
   return (
@@ -434,7 +556,7 @@ export default function App() {
       <aside className="sidebar">
         <div className="brand"><img className="brand-art sidebar-brand-art" src="/branding/obsidian-master.png" alt="OBSIDIAN" /></div>
         <p className="side-label">WORKSPACE</p>
-        <nav>{navItems.map((item, index) => <button key={item} className={tab === item ? "nav-item active" : "nav-item"} onClick={() => setTab(item)}><span className="nav-icon">{["◫", "▦", "↗", "◉", "⌁"][index]}</span><span className="nav-label">{item}</span></button>)}</nav>
+        <nav>{navItems.map((item, index) => <button key={item} className={tab === item ? "nav-item active" : "nav-item"} onClick={() => setTab(item)}><span className="nav-icon">{["◫", "▦", "↗", "◉", "⌁", "◎"][index]}</span><span className="nav-label">{item}</span></button>)}</nav>
         <div className="sidebar-bottom"><div className="profile-mini"><span className="avatar">{(user.profile?.displayName || user.email).slice(0, 1).toUpperCase()}</span><div><strong>{user.profile?.displayName || "Athlete"}</strong><small>{shortGoal(user.profile?.goal)}</small></div></div><button className="signout" onClick={logout}>Sign out ↗</button></div>
       </aside>
 
@@ -464,7 +586,12 @@ export default function App() {
           {tab === "Training" && <section className="panel"><div className="panel-heading"><div><p className="eyebrow">PROGRAMMING</p><h3>Your weekly plan</h3><p className="muted">Your scheduled sessions for the week.</p></div></div>
             <div className="planner-toolbar">
               {plans.length > 1 ? <label className="plan-select-label">Active plan<select value={currentPlan?.id ?? ""} onChange={(event) => setSelectedPlanId(event.target.value)} aria-label="Select active workout plan">{plans.map((plan) => <option key={plan.id} value={plan.id}>{plan.name}</option>)}</select></label> : currentPlan ? <p className="muted active-plan-name">Active plan · <strong>{currentPlan.name}</strong></p> : null}
-              <div className="planner-actions"><button className="outline" onClick={() => setPlanBuilderOpen(true)}>Create custom plan</button><button className="subtle-button" onClick={createTemplate} disabled={busy}>{busy ? "Adding…" : "Add PPL template"}</button></div>
+              <div className="planner-actions">
+                <button className="outline" onClick={() => { setEditingPlan(null); setPlanBuilderOpen(true); }}>Create custom plan</button>
+                {currentPlan ? <button className="outline" onClick={() => { setEditingPlan(currentPlan); setPlanBuilderOpen(true); }}>Edit plan</button> : null}
+                {currentPlan ? <button className="subtle-button danger-link" onClick={() => void deletePlan(currentPlan)} disabled={busy}>Delete plan</button> : null}
+                <button className="subtle-button" onClick={createTemplate} disabled={busy}>{busy ? "Adding…" : "Add PPL template"}</button>
+              </div>
             </div>
             {currentPlan ? <div className="training-grid">{[...currentPlan.days].sort((a,b) => a.weekday-b.weekday).map((day) => <article className="day-card" key={day.id}><div className="day-card-top"><span>{weekDays[day.weekday]}</span><span className="day-count">{day.exercises.length ? day.exercises.length + " movements" : "Recovery"}</span></div><h3>{day.title}</h3>{day.exercises.length ? <div className="exercise-list">{day.exercises.map((item) => <div className="exercise-row" key={item.id}><span>{item.exercise.name}</span><small>{item.targetSets} × {item.repMin}–{item.repMax}</small></div>)}</div> : <p className="muted">Keep the day easy. Walk, run or recover.</p>}{day.exercises.length > 0 && <button className="outline full" onClick={() => openLogger(day)}>Log this workout ↗</button>}</article>)}</div> : <Empty title="No plan yet" body="Create a custom plan around your own training days, or add the optional ready-made template." action={<div className="empty-actions"><button className="primary" onClick={() => setPlanBuilderOpen(true)}>Build a custom plan ↗</button><button className="outline" onClick={createTemplate} disabled={busy}>Add PPL template</button></div>} />}
           </section>}
@@ -541,10 +668,35 @@ export default function App() {
                   </div>
                   <span className="chart-unit">{sessions.length} RECORDED</span>
                 </div>
-                {sessions.length ? <div className="record-list progress-history-list">{sessions.slice(0, 6).map((session) => <div className="record-row progress-history-row" key={session.id}>
-                  <div><strong>{session.title}</strong><small>{dateLabel(session.startedAt)} · {session.exercises.length} exercises</small></div>
-                  <b>{session.exercises.reduce((total, item) => total + item.sets.filter((set) => set.completed).length, 0)}<small>sets</small></b>
-                </div>)}</div> : <div className="progress-empty compact"><strong>No workouts recorded yet.</strong><p>Your completed sessions will build this history.</p></div>}
+                {sessions.length ? <div className="record-list progress-history-list">{sessions.slice(0, 8).map((session) => {
+                  const isOpen = expandedSessionId === session.id;
+                  const completedCount = session.exercises.reduce((total, item) => total + item.sets.filter((set) => set.completed).length, 0);
+                  return <div className="progress-history-item" key={session.id}>
+                    <button
+                      type="button"
+                      className="record-row progress-history-row history-toggle"
+                      aria-expanded={isOpen}
+                      onClick={() => setExpandedSessionId(isOpen ? null : session.id)}
+                    >
+                      <div><strong>{session.title}</strong><small>{dateLabel(session.startedAt)} · {session.exercises.length} exercises · {isOpen ? "Hide sets" : "View sets"}</small></div>
+                      <b>{completedCount}<small>sets</small></b>
+                    </button>
+                    {isOpen ? <div className="history-detail-list">
+                      {session.exercises.map((exerciseLog, idx) => (
+                        <div className="history-exercise-detail" key={`${session.id}-${exerciseLog.exercise.slug}-${idx}`}>
+                          <strong>{exerciseLog.exercise.name}</strong>
+                          <div className="history-set-pills">
+                            {exerciseLog.sets.map((set, setIdx) => (
+                              <span key={setIdx} className={set.completed ? "history-set-pill done" : "history-set-pill"}>
+                                #{setIdx + 1}: {set.reps ?? "—"} × {set.weightKg ?? "—"} kg{set.completed ? " ✓" : ""}
+                              </span>
+                            ))}
+                          </div>
+                        </div>
+                      ))}
+                    </div> : null}
+                  </div>;
+                })}</div> : <div className="progress-empty compact"><strong>No workouts recorded yet.</strong><p>Your completed sessions will build this history.</p></div>}
               </section>
             </div>
           </div>}
@@ -557,7 +709,7 @@ export default function App() {
               <p className="muted">{Math.max(0, hydrationGoalMl - water.totalMl).toLocaleString()} ml remaining · {Math.min(100, Math.round(water.totalMl / hydrationGoalMl * 100))}% of goal</p>
               <div className="water-actions"><button className="outline" disabled={hydrationGoalMl <= 500} onClick={() => adjustHydrationGoal(-250)} aria-label="Lower daily hydration goal">Goal −250 ml</button><button className="outline" disabled={hydrationGoalMl >= 7_000} onClick={() => adjustHydrationGoal(250)} aria-label="Raise daily hydration goal">Goal +250 ml</button></div>
               <div className="water-actions"><button className="outline" onClick={() => void addWater(250)}>+ 250 ml</button><button className="outline" onClick={() => void addWater(500)}>+ 500 ml</button><button className="outline" onClick={() => void addWater(750)}>+ 750 ml</button></div>
-              <p className="muted">Water entries sync to your account. This browser stores the goal locally; it does not sync across devices yet.</p>
+              <p className="muted">Water entries and your daily goal sync to your OBSIDIAN account.</p>
               <div className="record-list">{water.data.slice(-6).reverse().map((entry) => <div className="record-row" key={entry.id}><span>{new Date(entry.loggedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</span><strong>{entry.amountMl} ml</strong></div>)}</div>
               <div className="hydration-history">
                 <div className="hydration-history-heading"><div><p className="eyebrow">DAILY HISTORY</p><h3>Intake trend</h3></div><div className="hydration-history-ranges" aria-label="Hydration history range">{([7, 30, 90] as const).map((days) => <button key={days} type="button" className={`range-button${hydrationHistoryRange === days ? " active" : ""}`} aria-pressed={hydrationHistoryRange === days} onClick={() => setHydrationHistoryRange(days)}>{days}D</button>)}</div></div>
@@ -569,6 +721,31 @@ export default function App() {
             callbackStatus={stravaCallbackStatus}
             onCallbackHandled={clearStravaCallbackStatus}
           />}
+
+          {tab === "Profile" && <div className="body-grid">
+            <section className="panel">
+              <p className="eyebrow">TRAINING PROFILE</p>
+              <h3>Your preferences</h3>
+              <form className="auth-form" onSubmit={(e) => void saveProfile(e)}>
+                <label>Display name<input value={profileName} onChange={(e) => setProfileName(e.target.value)} maxLength={60} placeholder="Your name" /></label>
+                <label>Primary goal<select value={profileGoal} onChange={(e) => setProfileGoal(e.target.value)}><option value="GENERAL_FITNESS">General fitness</option><option value="HYPERTROPHY">Muscle building</option><option value="STRENGTH">Strength</option><option value="FAT_LOSS">Fat loss</option></select></label>
+                <label>Height (cm)<input type="number" min="80" max="250" step="0.5" value={profileHeight} onChange={(e) => setProfileHeight(e.target.value)} placeholder="e.g. 178" /></label>
+                <label>Training days per week<input type="number" min="1" max="7" value={profileDays} onChange={(e) => setProfileDays(e.target.value)} /></label>
+                <label>Experience<select value={profileExperience} onChange={(e) => setProfileExperience(e.target.value)}><option value="Beginner">Beginner</option><option value="Intermediate">Intermediate</option><option value="Advanced">Advanced</option></select></label>
+                <button className="primary" disabled={busy}>{busy ? "Saving…" : "Save profile ↗"}</button>
+              </form>
+            </section>
+            <section className="panel">
+              <p className="eyebrow">ACCOUNT & PRIVACY</p>
+              <h3>{user.email}</h3>
+              <p className="muted">Export a JSON copy of your workouts, plans, body weight, hydration, and activity imports, or permanently delete your account.</p>
+              <div className="account-actions">
+                <button type="button" className="outline" disabled={busy} onClick={() => void exportAccountData()}>Export my data (JSON) ↗</button>
+                <button type="button" className="outline" disabled={busy} onClick={() => void logout()}>Sign out ↗</button>
+                <button type="button" className="outline danger-button" disabled={busy} onClick={() => void deleteAccount()}>Delete account permanently</button>
+              </div>
+            </section>
+          </div>}
 
           <footer className="footer-note">OBSIDIAN · TRAINING HISTORY</footer>
         </div>
@@ -660,11 +837,12 @@ export default function App() {
         </form>
         <p className="muted modal-note">Completed sets are saved to your training history. Unchecked sets remain recorded as incomplete.</p>
       </section></div>}
-      {planBuilderOpen && <PlanBuilderModal onClose={() => setPlanBuilderOpen(false)} onCreated={(planId) => {
+      {planBuilderOpen && <PlanBuilderModal initialPlan={editingPlan} onClose={() => { setPlanBuilderOpen(false); setEditingPlan(null); }} onCreated={(planId) => {
         setSelectedPlanId(planId);
         setPlanBuilderOpen(false);
+        setEditingPlan(null);
         void loadDashboard();
-        setNotice("Your custom plan is saved to your account.");
+        setNotice(editingPlan ? "Your workout plan has been updated." : "Your custom plan is saved to your account.");
       }} />}
     </div>
   );

@@ -31,8 +31,9 @@
 ## Phase Progress
 
 - **Phase A (`06feb42`, pushed):** Added `FitnessProfile.hydrationGoalMl`, `PUT /api/v1/plans/:id`, `GET /api/v1/auth/export`, `DELETE /api/v1/auth/account`, `apps/api/tsconfig.json` `types: ["node"]`, and smoke-test assertions. API TypeScript, build, and 14/14 unit tests passed.
-- **Phase B (committed & pushed):** Implemented persistent mobile offline workout sync queue (`workout-sync-core.ts`, `workout-sync-queue.ts`, `TrainingScreen.tsx`) with exponential backoff, idempotent retries, and pending-sync banner; wired `hydrationGoalMl` profile sync, 90-day PR & weekly volume analytics, and account export/deletion into `apps/mobile/App.tsx`. Mobile TypeScript and 32/32 unit tests passed.
+- **Phase B (`0512174`, pushed):** Implemented persistent mobile offline workout sync queue (`workout-sync-core.ts`, `workout-sync-queue.ts`, `TrainingScreen.tsx`) with exponential backoff, idempotent retries, and pending-sync banner; wired `hydrationGoalMl` profile sync, 90-day PR & weekly volume analytics, and account export/deletion into `apps/mobile/App.tsx`. Mobile TypeScript and 32/32 unit tests passed.
+- **Phase C (committed & pushed):** Added `PlanBuilderModal` edit mode (`PUT /api/v1/plans/:id`) and plan deletion (`DELETE /api/v1/plans/:id`), expandable workout session set-level details in Progress, GPX/TCX/FIT file upload in `StravaPanel` + `FormData` support in `apps/web/src/lib/api.ts`, `hydrationGoalMl` profile sync, and a `Profile` tab (edit profile, export JSON data, delete account). Web TypeScript, Vite build, and 20/20 unit tests passed.
 
-## Next Tasks
-1. **Phase C (Web Feature Parity):** Add plan edit/delete, workout session set-level detail view, GPX/TCX/FIT file upload in `StravaPanel`, `hydrationGoalMl` profile sync, and Profile/Account section (edit profile, export data, delete account).
-2. **Phase D (QA & Final Verification):** Expand automated tests, run full typechecks/builds/CI verification, and update status docs.
+## Remaining External / Device Blockers
+- **Local PostgreSQL credentials / Docker:** Local Postgres on port 5432 rejects default credentials and Docker is not installed, so live DB smoke tests (`smoke-test.mjs`, `test-strava.mjs`, `test-activity-import.mjs`) run in GitHub Actions CI (`ci.yml`) rather than locally.
+- **Physical Device Verification:** Native Android/iOS launcher icon & splash rendering, `expo-notifications` delivery, `expo-audio` / `expo-haptics` physical playback, and native `expo-share-intent` share sheet require physical device testing.

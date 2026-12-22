@@ -55,6 +55,9 @@ export default function StravaPanel({ callbackStatus, onCallbackHandled }: Props
   const [connecting, setConnecting] = useState(false);
   const [syncing, setSyncing] = useState(false);
   const [disconnecting, setDisconnecting] = useState(false);
+  const [importingFile, setImportingFile] = useState(false);
+  const [importFile, setImportFile] = useState<File | null>(null);
+  const [importName, setImportName] = useState("");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const syncFlight = useRef<Promise<void> | null>(null);
@@ -177,11 +180,36 @@ export default function StravaPanel({ callbackStatus, onCallbackHandled }: Props
     }
   };
 
+  const importActivityFile = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!importFile || importingFile) return;
+    setImportingFile(true);
+    setError("");
+    setNotice("");
+    try {
+      const form = new FormData();
+      form.append("track", importFile);
+      if (importName.trim()) form.append("name", importName.trim());
+      await request<{ activity: StravaActivity }>("/api/v1/activity-imports", {
+        method: "POST",
+        body: form,
+      });
+      setImportFile(null);
+      setImportName("");
+      await load();
+      setNotice("Activity file imported into your OBSIDIAN history.");
+    } catch (cause) {
+      setError(errorMessage(cause));
+    } finally {
+      setImportingFile(false);
+    }
+  };
+
   const connected = connection !== null;
   const refreshDue = connection !== null && Number.isFinite(Date.parse(connection.expiresAt)) &&
     Date.parse(connection.expiresAt) <= Date.now() + 60_000;
   const viewState = stravaActivityViewState({ loading, error, connected, activityCount: activities.length });
-  const busy = connecting || syncing || disconnecting;
+  const busy = connecting || syncing || disconnecting || importingFile;
 
   return (
     <section className="panel running-panel strava-panel" aria-labelledby="strava-heading">
@@ -211,6 +239,33 @@ export default function StravaPanel({ callbackStatus, onCallbackHandled }: Props
       </div>
 
       {connection?.athleteUsername ? <p className="strava-account">Connected as @{connection.athleteUsername}</p> : null}
+
+      <form className="activity-import-form" onSubmit={(event) => { void importActivityFile(event); }}>
+        <div>
+          <p className="eyebrow">IMPORT FILE · NO SUBSCRIPTION REQUIRED</p>
+          <p className="muted">Upload an exported GPX, TCX, or FIT activity file (up to 10 MB) to record distance, pace, elevation, and route.</p>
+        </div>
+        <div className="activity-import-controls">
+          <input
+            type="file"
+            accept=".gpx,.tcx,.fit,application/gpx+xml,application/vnd.garmin.tcx+xml,application/octet-stream"
+            aria-label="Choose GPX, TCX, or FIT activity file"
+            onChange={(event) => setImportFile(event.target.files?.[0] ?? null)}
+          />
+          <input
+            type="text"
+            value={importName}
+            onChange={(event) => setImportName(event.target.value)}
+            placeholder="Optional title (e.g. Morning 5K)"
+            maxLength={120}
+            aria-label="Optional activity title"
+          />
+          <button className="outline" type="submit" disabled={!importFile || busy}>
+            {importingFile ? "Importing…" : "Import file ↗"}
+          </button>
+        </div>
+      </form>
+
       {notice ? <p className="strava-notice" role="status">{notice}</p> : null}
       {error ? <div className="strava-error" role="alert"><span>{error}</span><button type="button" className="outline" onClick={() => { void load(); }} disabled={loading}>Retry</button></div> : null}
 

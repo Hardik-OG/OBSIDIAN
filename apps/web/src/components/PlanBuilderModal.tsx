@@ -11,9 +11,51 @@ function newDay(weekday: number, serial: number): BuilderDay {
   return { id: `plan-day-${Date.now()}-${serial}`, weekday, title: "Training day", exercises: [], selectedExerciseSlug: "" };
 }
 
-export default function PlanBuilderModal({ onClose, onCreated }: { onClose: () => void; onCreated: (planId: string) => void }) {
-  const [name, setName] = useState("");
-  const [days, setDays] = useState<BuilderDay[]>([]);
+type InitialPlan = {
+  id: string;
+  name: string;
+  days: Array<{
+    weekday: number;
+    title: string;
+    exercises: Array<{
+      targetSets: number;
+      repMin: number;
+      repMax: number;
+      restSeconds: number;
+      exercise: { slug: string };
+    }>;
+  }>;
+};
+
+export default function PlanBuilderModal({
+  initialPlan = null,
+  onClose,
+  onCreated,
+}: {
+  initialPlan?: InitialPlan | null;
+  onClose: () => void;
+  onCreated: (planId: string) => void;
+}) {
+  const [name, setName] = useState(initialPlan?.name ?? "");
+  const [days, setDays] = useState<BuilderDay[]>(() =>
+    initialPlan
+      ? [...initialPlan.days]
+          .sort((a, b) => a.weekday - b.weekday)
+          .map((day, index) => ({
+            id: `plan-day-edit-${index}-${day.weekday}`,
+            weekday: day.weekday,
+            title: day.title,
+            selectedExerciseSlug: "",
+            exercises: day.exercises.map((item) => ({
+              exerciseSlug: item.exercise.slug,
+              targetSets: item.targetSets,
+              repMin: item.repMin,
+              repMax: item.repMax,
+              restSeconds: item.restSeconds,
+            })),
+          }))
+      : [],
+  );
   const [catalogue, setCatalogue] = useState<CatalogueExercise[]>([]);
   const [search, setSearch] = useState("");
   const [catalogueLoading, setCatalogueLoading] = useState(true);
@@ -70,10 +112,13 @@ export default function PlanBuilderModal({ onClose, onCreated }: { onClose: () =
     setSaving(true);
     setError("");
     try {
-      const result = await request<{ plan: { id: string } }>("/api/v1/plans", {
-        method: "POST",
-        body: JSON.stringify(prepared.payload),
-      });
+      const result = await request<{ plan: { id: string } }>(
+        initialPlan ? `/api/v1/plans/${encodeURIComponent(initialPlan.id)}` : "/api/v1/plans",
+        {
+          method: initialPlan ? "PUT" : "POST",
+          body: JSON.stringify(prepared.payload),
+        },
+      );
       onCreated(result.plan.id);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Could not save this plan.");
@@ -85,7 +130,7 @@ export default function PlanBuilderModal({ onClose, onCreated }: { onClose: () =
   return <div className="modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget && !saving) onClose(); }}>
     <section className="log-modal plan-builder-modal" role="dialog" aria-modal="true" aria-labelledby="plan-builder-title">
       <div className="panel-heading">
-        <div><p className="eyebrow">YOUR PROGRAMMING</p><h2 id="plan-builder-title">Build a workout plan</h2><p className="muted">Choose the days and movements that fit your routine. Empty days can be rest or recovery days.</p></div>
+        <div><p className="eyebrow">YOUR PROGRAMMING</p><h2 id="plan-builder-title">{initialPlan ? "Edit workout plan" : "Build a workout plan"}</h2><p className="muted">Choose the days and movements that fit your routine. Empty days can be rest or recovery days.</p></div>
         <button type="button" className="icon-button" disabled={saving} onClick={onClose} aria-label="Close plan builder">×</button>
       </div>
       <label className="plan-name-field">Plan name<input value={name} onChange={(event) => setName(event.target.value)} maxLength={80} placeholder="e.g. Three-day strength" /></label>
