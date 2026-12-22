@@ -41,6 +41,34 @@
 - **Live Endpoints:** `https://obsidian-ruddy-one.vercel.app/` (`200`), `https://obsidian-api-live.onrender.com/health` (`200`), `GET /api/v1/exercises` (`200`, `12` exercises), `POST /api/v1/auth/register` invalid-payload validation (`400` JSON).
 - **Database Readiness Action Required Before Live Auth:** Apply `FitnessProfile.hydrationGoalMl` (`INTEGER NOT NULL DEFAULT 2500`) to production Neon via `pnpm --filter @obsidian/api db:push` (or `ALTER TABLE "FitnessProfile" ADD COLUMN IF NOT EXISTS "hydrationGoalMl" INTEGER NOT NULL DEFAULT 2500;`) upon explicit approval.
 
+## Non-Destructive Neon Database Update Procedure
+1. **Pre-check (read-only):** Verify current `FitnessProfile` columns in Neon SQL Editor:
+   ```sql
+   SELECT column_name, data_type, column_default, is_nullable
+   FROM information_schema.columns
+   WHERE table_name = 'FitnessProfile';
+   ```
+2. **Apply non-destructive schema update (choose one):**
+   - **Option A (SQL):**
+     ```sql
+     ALTER TABLE "FitnessProfile"
+     ADD COLUMN IF NOT EXISTS "hydrationGoalMl" INTEGER NOT NULL DEFAULT 2500;
+     ```
+   - **Option B (Prisma CLI with production `DATABASE_URL` & `DIRECT_URL`):**
+     ```bash
+     pnpm --filter @obsidian/api db:push
+     ```
+3. **Post-check (read-only):** Confirm `hydrationGoalMl` exists with default `2500` and existing row count is unchanged.
+
+## Physical Device Testing Checklist — Nothing Phone (2a) Plus
+1. **Install & Cold Boot:** Install artifact `obsidian-android-standalone-preview-apk` from GitHub Actions run `51115774667` (`0512174`); verify launcher icon & splash screen (`obsidian-master.png`) and edge-to-edge safe-area margins around status bar, punch-hole camera, and gesture bar.
+2. **Auth & Registration:** Register/sign in against `https://obsidian-api-live.onrender.com/` (allow >30s retry if Render is cold-starting); confirm token persistence across force-close and reopen.
+3. **Training, Weight Wheel & Rest Timer:** Start a planned workout, test 0.5 kg `WeightWheelSheet` snapping + haptics, complete sets, verify rest timer countdown and completion feedback.
+4. **Offline Sync:** Turn on Airplane Mode mid-workout, finish & save workout, verify offline-queued banner (`1 workout waiting to sync`), turn Airplane Mode off, tap `SYNC NOW` or wait for auto-flush, and confirm single session persistence on web/API.
+5. **Hydration & Sound/Haptics:** Log `+250 ml`, adjust daily goal, enable native hydration reminders, test sound (`obsidian_water_drop.wav`) & haptics in `Profile -> Sound & Haptics`, and verify notification delivery.
+6. **Activity Import:** Share a `.gpx`/`.tcx`/`.fit` file or Strava link to OBSIDIAN via Android Share Sheet; verify preview and import into `Run`.
+7. **Account Lifecycle:** Test `Export My Data` share sheet and (on a disposable test account) `Delete Account`.
+
 ## Remaining External / Device Blockers
 - **Local Android SDK / macOS:** Android SDK is not installed locally (`ANDROID_HOME` unset), and no macOS/Xcode environment is available for iOS builds.
 - **Physical Device Verification:** Native Android/iOS launcher icon & splash rendering, `expo-notifications` delivery, `expo-audio` / `expo-haptics` physical playback, and native `expo-share-intent` share sheet require physical device testing.
