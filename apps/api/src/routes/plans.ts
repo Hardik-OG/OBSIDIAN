@@ -169,6 +169,69 @@ plansRouter.get("/:id", requireAuth, async (req, res) => {
   res.json({ plan });
 });
 
+plansRouter.put("/:id", requireAuth, async (req, res) => {
+  const planId = Array.isArray(req.params.id) ? req.params.id.join("") : req.params.id;
+  const parsed = planSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: "Invalid workout plan", issues: parsed.error.issues });
+    return;
+  }
+
+  const existing = await prisma.workoutPlan.findFirst({
+    where: { id: planId, userId: req.userId! },
+    select: { id: true },
+  });
+  if (!existing) {
+    res.status(404).json({ error: "Workout plan not found" });
+    return;
+  }
+
+  const slugs = [...new Set(parsed.data.days.flatMap((day) => day.exercises.map((exercise) => exercise.exerciseSlug)))];
+  const catalogue = await prisma.exercise.findMany({ where: { slug: { in: slugs } }, select: { id: true, slug: true } });
+  const bySlug = new Map(catalogue.map((exercise) => [exercise.slug, exercise.id]));
+  const missing = slugs.filter((slug) => !bySlug.has(slug));
+  if (missing.length) {
+    res.status(400).json({ error: "Unknown exercises", missingSlugs: missing });
+    return;
+  }
+
+  const plan = await prisma.$transaction(async (tx) => {
+    await tx.workoutDay.deleteMany({ where: { planId } });
+    return tx.workoutPlan.update({
+      where: { id: planId },
+      data: {
+        name: parsed.data.name,
+        days: {
+          create: parsed.data.days.map((day) => ({
+            weekday: day.weekday,
+            title: day.title,
+            exercises: {
+              create: day.exercises.map((exercise) => ({
+                exerciseId: bySlug.get(exercise.exerciseSlug)!,
+                order: exercise.order,
+                targetSets: exercise.targetSets,
+                repMin: exercise.repMin,
+                repMax: exercise.repMax,
+                restSeconds: exercise.restSeconds,
+                supersetKey: exercise.supersetKey,
+                notes: exercise.notes,
+              })),
+            },
+          })),
+        },
+      },
+      include: {
+        days: {
+          orderBy: { weekday: "asc" },
+          include: { exercises: { orderBy: { order: "asc" }, include: { exercise: true } } },
+        },
+      },
+    });
+  });
+
+  res.json({ plan });
+});
+
 plansRouter.delete("/:id", requireAuth, async (req, res) => {
   const planId = Array.isArray(req.params.id) ? req.params.id.join("") : req.params.id;
   const result = await prisma.workoutPlan.deleteMany({ where: { id: planId, userId: req.userId! } });

@@ -252,3 +252,107 @@ authRouter.post("/apple", authLimiter, async (req, res) => {
     res.status(401).json({ error: "Apple identity token is invalid or expired" });
   }
 });
+
+authRouter.get("/export", requireAuth, async (req, res) => {
+  const userId = req.userId!;
+  const [user, plans, workoutSessions, bodyWeights, waterLogs, activities] = await Promise.all([
+    prisma.user.findUnique({
+      where: { id: userId },
+      select: {
+        id: true,
+        email: true,
+        createdAt: true,
+        updatedAt: true,
+        profile: true,
+        identities: { select: { provider: true, createdAt: true } },
+      },
+    }),
+    prisma.workoutPlan.findMany({
+      where: { userId },
+      orderBy: { createdAt: "asc" },
+      include: {
+        days: {
+          orderBy: { weekday: "asc" },
+          include: {
+            exercises: {
+              orderBy: { order: "asc" },
+              include: { exercise: { select: { slug: true, name: true, equipment: true } } },
+            },
+          },
+        },
+      },
+    }),
+    prisma.workoutSession.findMany({
+      where: { userId },
+      orderBy: { startedAt: "asc" },
+      include: {
+        exercises: {
+          orderBy: { order: "asc" },
+          include: {
+            exercise: { select: { slug: true, name: true, equipment: true } },
+            sets: { orderBy: { setNumber: "asc" } },
+          },
+        },
+      },
+    }),
+    prisma.bodyWeight.findMany({ where: { userId }, orderBy: { measuredAt: "asc" } }),
+    prisma.waterLog.findMany({ where: { userId }, orderBy: { loggedAt: "asc" } }),
+    prisma.stravaActivity.findMany({
+      where: { userId },
+      orderBy: { startDate: "asc" },
+      select: {
+        id: true,
+        stravaActivityId: true,
+        source: true,
+        sourceUrl: true,
+        name: true,
+        sportType: true,
+        startDate: true,
+        distanceMeters: true,
+        movingTimeSeconds: true,
+        elapsedTimeSeconds: true,
+        averageSpeedMps: true,
+        maxSpeedMps: true,
+        totalElevationGainM: true,
+        averageHeartrateBpm: true,
+        maxHeartrateBpm: true,
+        caloriesKcal: true,
+        importedAt: true,
+      },
+    }),
+  ]);
+
+  if (!user) {
+    res.status(404).json({ error: "Account not found" });
+    return;
+  }
+
+  res.json({
+    exportedAt: new Date().toISOString(),
+    user,
+    plans,
+    workoutSessions,
+    bodyWeights,
+    waterLogs,
+    activities,
+  });
+});
+
+const deleteAccountSchema = z.object({
+  confirm: z.literal("DELETE"),
+});
+
+authRouter.delete("/account", requireAuth, async (req, res) => {
+  const parsed = deleteAccountSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Send { "confirm": "DELETE" } to permanently delete your account.' });
+    return;
+  }
+
+  const deleted = await prisma.user.deleteMany({ where: { id: req.userId! } });
+  if (deleted.count === 0) {
+    res.status(404).json({ error: "Account not found" });
+    return;
+  }
+  res.status(204).send();
+});

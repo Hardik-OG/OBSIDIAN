@@ -14,6 +14,7 @@ const profileSchema = z.object({
   trainingDays: z.number().int().min(1).max(7).optional(),
   equipment: z.array(z.string().trim().min(1).max(60)).max(30).optional(),
   limitations: z.string().trim().max(1000).nullable().optional(),
+  hydrationGoalMl: z.number().int().min(500).max(7000).optional(),
 });
 
 profileRouter.get("/", requireAuth, async (req, res) => {

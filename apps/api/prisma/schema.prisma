@@ -61,6 +61,7 @@ model FitnessProfile {
   trainingDays    Int      @default(4)
   equipment       String[] @default([])
   limitations     String?
+  hydrationGoalMl Int      @default(2500)
   user            User     @relation(fields: [userId], references: [id], onDelete: Cascade)
 }
 

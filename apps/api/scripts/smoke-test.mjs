@@ -104,6 +104,22 @@ async function main() {
   });
   if (customPlan.data.plan.name !== "CI Custom Plan") throw new Error("Custom plan was not saved.");
 
+  const updatedPlan = await request(`/api/v1/plans/${customPlan.data.plan.id}`, {
+    method: "PUT",
+    token: accessToken,
+    body: {
+      name: "CI Updated Plan",
+      days: [{
+        weekday: 1,
+        title: "Monday Push",
+        exercises: [{ exerciseSlug: "bench-press", order: 0, targetSets: 4, repMin: 6, repMax: 10, restSeconds: 120 }],
+      }],
+    },
+  });
+  if (updatedPlan.data.plan.name !== "CI Updated Plan" || updatedPlan.data.plan.days[0]?.title !== "Monday Push") {
+    throw new Error("Plan update did not persist.");
+  }
+
   const workoutPayload = {
     planId: template.data.plan.id,
     title: "CI Test Workout",
@@ -295,8 +311,25 @@ async function main() {
     throw new Error("Cross-account hydration isolation failed: another account saw hydration records.");
   }
 
+  const exported = await request("/api/v1/auth/export", { token: accessToken });
+  if (exported.data.user.id !== userId || !Array.isArray(exported.data.plans) || !Array.isArray(exported.data.workoutSessions)) {
+    throw new Error("Account data export did not return expected user and training collections.");
+  }
+
   await request("/api/v1/auth/logout", { method: "POST", body: { refreshToken } });
   await expectStatus("/api/v1/auth/refresh", 401, { method: "POST", body: { refreshToken } });
+
+  await expectStatus("/api/v1/auth/account", 400, {
+    method: "DELETE",
+    token: otherAccount.data.accessToken,
+    body: { confirm: "NOPE" },
+  });
+  await expectStatus("/api/v1/auth/account", 204, {
+    method: "DELETE",
+    token: otherAccount.data.accessToken,
+    body: { confirm: "DELETE" },
+  });
+  await expectStatus("/api/v1/auth/me", 404, { token: otherAccount.data.accessToken });
 
   console.log("OBSIDIAN API smoke tests passed: auth and refresh rotation, profile authorization, catalogue and plans, plan validation, concurrent idempotent workout creation, cross-account isolation, duplicate-set rejection, multi-set persistence, history, workout completion, metrics, and 7/30/90/all-time analytics.");
 }
